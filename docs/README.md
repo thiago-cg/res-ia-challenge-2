@@ -46,6 +46,7 @@ O produto não dá veredito sobre o caso, não substitui a Defensoria Pública e
 | [12 — Multiagente durável](12-multiagente-duravel-descobrimento-e-spec.md) | Descoberta, 10 ADRs, spec e backlog do incremento executado    |
 | [12 — Arquitetura multiagente](12-arquitetura-multiagente.md)            | Agentes, responsabilidades, fluxo de interação e demonstração    |
 | [13 — Relatório do protótipo multiagente](13-relatorio-prototipo-multiagente.md) | Entrega: arquitetura, agentes, fluxo, demonstração e limites |
+| [14 — MVP Android com modelos locais](14-mvp-android-local.md)           | Proposta on-device: orçamento de tokens, índice local, runtime e fases |
 | [Sistema de design](design-system.md)                                    | Marca ZELIA extraída do manual: cor, tipo, componentes e tokens  |
 
 ### Revisões, benchmarks e decisões
@@ -87,6 +88,7 @@ O produto não dá veredito sobre o caso, não substitui a Defensoria Pública e
 | Decisão                                                | Por que importa                                            | Quando decidir                 |
 | ------------------------------------------------------ | ---------------------------------------------------------- | ------------------------------ |
 | LLM local ou API externa                               | Privacidade das perguntas e custo                          | Antes do primeiro usuário real |
+| On-device (doc 14) ou cliente fino contra a API        | Define se a pergunta da vítima sai do aparelho             | Antes do primeiro usuário real |
 | GPU disponível                                         | Define caminho-alvo (9B/0.6B) vs fallback (Harrier)        | Antes da indexação             |
 | Jusbrasil: API licenciada, conteúdo próprio ou remoção | Termos proíbem scraping                                    | Antes de ingerir doutrina      |
 | Escopo federativo                                      | LMP é federal; serviços locais variam por estado/município | Antes da base de serviços      |

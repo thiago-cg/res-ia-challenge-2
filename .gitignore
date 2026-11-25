@@ -28,6 +28,7 @@ data/processed/*
 .superpowers/
 .claude/progress/
 .opencode/
+.agwork/
 
 # Benchmark scratch
 data/eval/cache/
