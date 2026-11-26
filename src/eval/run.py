@@ -22,7 +22,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from src.eval.metrics import (
     abstention_accuracy,
@@ -36,6 +36,14 @@ from src.eval.metrics import (
     ndcg_at_k,
     recall_at_k,
     recall_per_question,
+)
+from src.eval.records import (
+    GenerationRecord,
+    QuestionRecord,
+    RecordMetrics,
+    Trace,
+    gold_ranks,
+    write_records,
 )
 
 K = 10
@@ -94,7 +102,12 @@ class EvalQuestion(BaseModel):
 
 @dataclass(frozen=True)
 class PipelineResult:
-    """What the harness needs from one pipeline execution."""
+    """What the harness needs from one pipeline execution.
+
+    The trace is evidence, not a metric: it never reaches EvalReport.  It is
+    the last field and has a default, so every positional construction that
+    existed before keeps working.
+    """
 
     retrieved_ids: Sequence[str] = ()
     answer: str = ""
@@ -103,6 +116,7 @@ class PipelineResult:
     citations: Sequence[str] = ()
     abstained: bool = False
     claims_supported: Sequence[bool] = ()
+    trace: Mapping[str, Any] | None = None
 
 
 Pipeline = Callable[[Mapping[str, Any]], PipelineResult | Mapping[str, Any]]
@@ -184,6 +198,7 @@ def _coerce_result(value: Any) -> PipelineResult:
             citations=list(value.get("citations", ())),
             abstained=bool(value.get("abstained", False)),
             claims_supported=[bool(claim) for claim in value.get("claims_supported", ())],
+            trace=value.get("trace"),
         )
     if hasattr(value, "retrieved_ids"):
         return PipelineResult(
@@ -194,6 +209,7 @@ def _coerce_result(value: Any) -> PipelineResult:
             citations=list(value.citations),
             abstained=bool(value.abstained),
             claims_supported=[bool(claim) for claim in value.claims_supported],
+            trace=getattr(value, "trace", None),
         )
     raise TypeError(f"pipeline must return PipelineResult or mapping, got {type(value)!r}")
 
@@ -242,6 +258,58 @@ def _question_metrics(question: EvalQuestion, result: PipelineResult) -> dict[st
         "citation_coverage": citation_coverage(result.citations, expected),
         "groundedness": groundedness(result.claims_supported),
     }
+
+
+def _record_for(
+    question: EvalQuestion,
+    result: PipelineResult,
+    *,
+    run_id: str,
+    metrics: RecordMetrics | None,
+) -> QuestionRecord:
+    """Build the v1 record from the same functions the aggregate uses.
+
+    A non-finite latency or a wrong trace shape fails here, naming the
+    question: a record that lies is worse than a run that stops.
+    """
+
+    trace: Trace | None = None
+    if result.trace is not None:
+        try:
+            trace = Trace.model_validate(dict(result.trace))
+        except ValidationError as exc:
+            raise ValueError(f"trace inválido em {question.id}: {exc}") from exc
+
+    expected = list(question.device_ids)
+    retrieved = list(result.retrieved_ids)
+    try:
+        return QuestionRecord(
+            run_id=run_id,
+            qid=question.id,
+            categoria=question.categoria,
+            dificuldade=question.dificuldade,
+            split=question.split,
+            gold=expected,
+            espera_abstencao=_expects_abstention(question),
+            espera_emergencia=_is_emergency(question),
+            respondivel=_is_answerable(question),
+            retrieved=retrieved,
+            gold_ranks=gold_ranks(retrieved, expected),
+            metricas=metrics,
+            latency_ms=result.latency_ms,
+            geracao=GenerationRecord(
+                answer=result.answer,
+                citacoes=list(result.citations),
+                claims=len(result.claims_supported),
+                claims_supported=[bool(claim) for claim in result.claims_supported],
+                abstencao=result.abstained,
+                emergencia=result.emergency,
+            ),
+            trace=trace,
+            judge=None,
+        )
+    except ValidationError as exc:
+        raise ValueError(f"registro inválido em {question.id}: {exc}") from exc
 
 
 def _aggregate(questions: Sequence[EvalQuestion], results: Sequence[PipelineResult]) -> Aggregate:
@@ -336,8 +404,15 @@ def run_eval(
     thresholds: Mapping[str, float] | None = None,
     out_path: str | Path | None = DEFAULT_REPORT_PATH,
     run_id: str | None = None,
+    jsonl_path: str | Path | None = None,
 ) -> EvalReport:
-    """Run every question through ``pipeline`` and aggregate the metrics."""
+    """Run every question through ``pipeline`` and aggregate the metrics.
+
+    ``jsonl_path`` is optional and keyword-only: when given, one v1 record per
+    question is written *after* the aggregate report, so a sidecar failure
+    never leaves a silently half-written run.  Without it, nothing new is
+    written and the report is byte-identical to the previous contract.
+    """
 
     if not questions:
         raise ValueError("at least one question is required")
@@ -353,9 +428,12 @@ def run_eval(
     active_thresholds = dict(DEFAULT_THRESHOLDS)
     if thresholds is not None:
         active_thresholds.update(thresholds)
+    # A single run_id for the aggregate and for every record: the sidecar has to
+    # be attributable to the report it came from.
+    active_run_id = run_id or datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%S")
 
     report = EvalReport(
-        run_id=run_id or datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%S"),
+        run_id=active_run_id,
         n_questions=len(normalized),
         thresholds=active_thresholds,
         **overall.model_dump(exclude={"count", "abstention_accuracy", "emergency_routing"}),
@@ -411,6 +489,22 @@ def run_eval(
             encoding="utf-8",
         )
 
+    if jsonl_path is not None:
+        records = [
+            _record_for(
+                question,
+                result,
+                run_id=active_run_id,
+                metrics=(
+                    RecordMetrics(**_question_metrics(question, result))
+                    if _is_answerable(question)
+                    else None
+                ),
+            )
+            for question, result in zip(normalized, results, strict=True)
+        ]
+        write_records(jsonl_path, records)
+
     return report
 
 
@@ -443,6 +537,11 @@ def main(
     parser.add_argument("--questions", default=str(DEFAULT_QUESTIONS_PATH))
     parser.add_argument("--out", default=str(DEFAULT_REPORT_PATH))
     parser.add_argument(
+        "--jsonl",
+        default=None,
+        help="grava 1 registro por pergunta em JSONL (data/eval/runs/<run_id>.jsonl)",
+    )
+    parser.add_argument(
         "--fail-under",
         type=float,
         default=None,
@@ -472,10 +571,17 @@ def main(
             pipeline=pipeline,
             thresholds=thresholds,
             out_path=args.out,
+            jsonl_path=args.jsonl,
         )
     except (OSError, TypeError, ValueError) as exc:
         print(f"erro ao executar avaliação: {exc}", file=sys.stderr)
         return 2
+
+    if args.jsonl:
+        print(
+            f"registros por pergunta: {args.jsonl} ({report.n_questions} linhas)",
+            file=sys.stderr,
+        )
 
     print(json.dumps(report.model_dump(mode="json"), ensure_ascii=False, indent=2))
     return 0 if report.passed else 1

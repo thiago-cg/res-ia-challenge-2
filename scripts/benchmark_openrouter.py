@@ -47,6 +47,16 @@ DEFAULT_SEED = PROJECT_ROOT / "data" / "seed" / "stj-sumulas.jsonl"
 DEFAULT_CACHE = PROJECT_ROOT / "data" / "eval" / "cache"
 DEFAULT_OUT = PROJECT_ROOT / "data" / "eval" / "benchmark_openrouter.json"
 DEFAULT_MD = PROJECT_ROOT / "data" / "eval" / "benchmark_openrouter.md"
+# Registro por pergunta (DEP-3): desligado por padrão aqui; --jsonl liga e grava
+# em <jsonl-dir>/<run_id>.jsonl.  O run_id é o nome do arquivo e vai também no
+# relatório agregado (report_<cenário>.json em --cache), então os dois cruzam.
+DEFAULT_RUNS_DIR = PROJECT_ROOT / "data" / "eval" / "runs"
+
+
+def _run_id(tag: str) -> str:
+    """Identificador único por execução e estável para cruzar com o agregado."""
+
+    return f"benchmark_openrouter-{tag}-{datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')}"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -64,6 +74,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--refresh-cache", action="store_true")
     parser.add_argument("--limit", type=int, default=None, help="debug: first N questions")
+    parser.add_argument(
+        "--jsonl-dir",
+        type=Path,
+        default=DEFAULT_RUNS_DIR,
+        help="diretório do registro por pergunta (desligado; ligue com --jsonl)",
+    )
+    parser.add_argument(
+        "--jsonl",
+        action="store_true",
+        help="grava 1 registro por pergunta em <jsonl-dir>/<run_id>.jsonl",
+    )
     return parser
 
 
@@ -140,16 +161,22 @@ def main(argv: list[str] | None = None) -> int:
         try:
             pipeline = _pipeline_for(scenario, rows, vectors, encoder, settings, llm, questions)
             eval_pipeline = make_eval_pipeline(pipeline)
+            run_id = _run_id(scenario) if args.jsonl else None
+            jsonl_path = None if run_id is None else args.jsonl_dir / f"{run_id}.jsonl"
             report = run_eval(
                 questions,
                 pipeline=_with_progress(eval_pipeline, scenario),
                 out_path=args.cache / f"report_{scenario}.json",
+                run_id=run_id,
+                jsonl_path=jsonl_path,
             )
         except Exception as exc:
             print(f"scenario {scenario} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 1
         reports[scenario] = report.model_dump(mode="json")
         _print_summary(scenario, report)
+        if jsonl_path is not None:
+            print(f"  registros: {jsonl_path} ({report.n_questions} linhas)", flush=True)
 
     payload = {
         "generated_at": datetime.now(UTC).isoformat(),

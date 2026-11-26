@@ -15,6 +15,7 @@ import argparse
 import json
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,18 @@ from src.generate.llm import get_llm  # noqa: E402
 from src.generate.schemas import LLMOutputError, parse_llm_output  # noqa: E402
 from src.index.embed import get_encoder  # noqa: E402
 from src.safety.risk import classify_risk, emergency_answer  # noqa: E402
+
+# Registro por pergunta (DEP-3): ligado por padrão neste script porque é ele que
+# compara braços; --no-jsonl desliga.  O run_id é o nome do .jsonl, então a
+# evidência de um braço casa com o relatório agregado do mesmo run.
+DEFAULT_RUNS_DIR = ROOT / "data" / "eval" / "runs"
+
+
+def _run_id(tag: str) -> str:
+    """Identificador único por execução e estável para cruzar com o agregado."""
+
+    return f"benchmark_arms-{tag}-{datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')}"
+
 
 # --------------------------------------------------------------------------
 # Braço 1: LLM pura (mesmo tom e mesmo schema JSON, mas SEM contexto)
@@ -206,6 +219,17 @@ def main(argv: list[str] | None = None) -> int:
         default="llm_pura,rag_denso,rag_hibrido,rag_sem_llm",
         help="lista separada por vírgula (útil para rodar um braço só)",
     )
+    parser.add_argument(
+        "--jsonl-dir",
+        type=Path,
+        default=DEFAULT_RUNS_DIR,
+        help="diretório do registro por pergunta (1 .jsonl por braço)",
+    )
+    parser.add_argument(
+        "--no-jsonl",
+        action="store_true",
+        help="desliga o registro por pergunta (por padrão o benchmark_arms grava)",
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings().model_copy(
@@ -267,10 +291,14 @@ def main(argv: list[str] | None = None) -> int:
     for name in wanted:
         print(f"\n=== {name} ({len(questions)} perguntas) ===", flush=True)
         started = time.perf_counter()
+        run_id = None if args.no_jsonl else _run_id(name)
+        jsonl_path = None if run_id is None else args.jsonl_dir / f"{run_id}.jsonl"
         report = run_eval(
             questions,
             pipeline=_with_progress(builders[name](), len(questions), started),
             out_path=None,
+            run_id=run_id,
+            jsonl_path=jsonl_path,
         )
         arms[name] = summarize(name, report)
         arms[name]["by_category"] = {
@@ -278,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
         }
         save()  # grava a cada braço concluído
         print(f"  braço {name} salvo em {args.out}", flush=True)
+        if jsonl_path is not None:
+            print(f"  registros: {jsonl_path} ({report.n_questions} linhas)", flush=True)
 
     save()
     print("escrito", args.out)
