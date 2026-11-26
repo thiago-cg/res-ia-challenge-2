@@ -29,6 +29,7 @@ from src.agents.retrieval import RetrievalAgent
 from src.agents.safety import SafetyAgent
 from src.agents.verifier import Verdict, VerifierAgent
 from src.contracts import QueryFacts
+from src.generate.prompt import rendered_device_ids
 from src.retrieve.query import default_facts
 
 logger = logging.getLogger(__name__)
@@ -89,8 +90,18 @@ class MultiAgentPipeline:
         pipeline = self.pipeline
         devices = list(evidence.devices)
         retrieved_ids = tuple(item.device_id for item in devices)
-        prompt = self.answerer.build_prompt(
-            message, evidence.facts or default_facts(), evidence.subquestions, devices
+        facts = evidence.facts or default_facts()
+        prompt = self.answerer.build_prompt(message, facts, evidence.subquestions, devices)
+        # Same framing as the prompt above: a long question, facts and
+        # subquestions spend header tokens and trim devices.  The verifier may
+        # only charge what this prompt rendered.
+        context_ids = rendered_device_ids(
+            devices,
+            pergunta=message,
+            fatos=facts,
+            subperguntas=list(evidence.subquestions),
+            max_devices=pipeline.settings.max_devices,
+            max_context_tokens=pipeline.settings.max_context_tokens,
         )
 
         for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -120,7 +131,11 @@ class MultiAgentPipeline:
                     trace, pipeline._abstain("erro_recuperacao", retrieved_ids=retrieved_ids)
                 )
             checked = self.verifier.check(
-                draft.answer, devices, attempt=attempt, trace_id=trace.trace_id
+                draft.answer,
+                devices,
+                attempt=attempt,
+                trace_id=trace.trace_id,
+                context_ids=context_ids,
             )
             trace.record(checked)
             verdict: Verdict = checked.payload["verdict"]

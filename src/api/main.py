@@ -54,7 +54,7 @@ from src.contracts import (
 from src.generate.fallback import abstain as fallback_abstain
 from src.generate.fallback import build_safe_answer
 from src.generate.llm import LLMClient, get_llm
-from src.generate.prompt import SYSTEM_PROMPT, build_user_prompt
+from src.generate.prompt import SYSTEM_PROMPT, build_user_prompt, rendered_device_ids
 from src.generate.schemas import LLMOutput, LLMOutputError, parse_llm_output
 from src.generate.verify import verify
 from src.index.embed import Encoder, get_encoder
@@ -492,6 +492,16 @@ class LegalRAGPipeline:
             max_devices=self.settings.max_devices,
             max_context_tokens=self.settings.max_context_tokens,
         )
+        # Same inputs as the prompt above: the framing spends header tokens and
+        # trims devices, so the verifier may only charge what this prompt shows.
+        context_ids = rendered_device_ids(
+            retrieved,
+            pergunta=message,
+            fatos=fatos,
+            subperguntas=list(subperguntas),
+            max_devices=self.settings.max_devices,
+            max_context_tokens=self.settings.max_context_tokens,
+        )
 
         for attempt in (1, 2):
             try:
@@ -543,6 +553,7 @@ class LegalRAGPipeline:
                     judge=self.judge,
                     attempt=attempt,
                     max_attempts=2,
+                    context_ids=context_ids,
                 )
             except Exception as exc:
                 logger.warning("verification_failed error=%s", type(exc).__name__)
