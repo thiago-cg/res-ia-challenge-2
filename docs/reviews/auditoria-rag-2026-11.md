@@ -171,6 +171,13 @@ não tem lastro.
 Três defeitos independentes, cada um com dono diferente:
 
 1. **Indexação** — `stj-sum-542` inexistente no pool (3 perguntas).
+
+   > **Correção de 2026-11-25 — aditiva; a conclusão original fica como registro.** A RCA
+   > ([rca-stj-sum-542.md](rca-stj-sum-542.md)) mostrou que a causa **não é indexação**: o
+   > dispositivo está vigente e indexado, aparece em **7 das 11** perguntas de ouro (todas com
+   > posto ≤ 6) e **nunca em 4** (q032, q036, q038, q039); chega a **rank 1** no denso
+   > expandido (q034, q035, q037) e no FTS expandido (q002, q031). O que falta é vocabulário
+   > de consulta: a regra de expansão só dispara com `denunci*`.
 2. **Seleção/profundidade** — irmãos de artigo em posições 10–25.
 3. **Geração** — citação parcial com contexto correto (prazo) e 5 casos de
    emergência sem roteamento.
