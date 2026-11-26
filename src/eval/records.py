@@ -13,6 +13,11 @@ was not measured is null and is never invented; a record whose "respondivel" and
 "metricas" disagree is rejected, because the diagnosis counts its effective n
 from "respondivel".
 
+Contract v1 (+E2.3): two optional fields in "metricas"
+(citation_groundedness, gold_citation_share).  Records written before E2.3
+read with None (not measured, never 0) and SCHEMA_VERSION stays
+"eval/question/v1": raising it would invalidate every existing run file.
+
 This module never imports src.eval.run (that would be a cycle): it only owns
 the schema and the JSONL IO.  The constructor that turns a harness result into
 a record lives in run.py.
@@ -35,7 +40,13 @@ MeasuredFloat = Annotated[float, Field(ge=0.0, allow_inf_nan=False)]
 
 
 class RecordMetrics(BaseModel):
-    """The eight per-question metrics of the harness (mirrors _question_metrics)."""
+    """The eight harness metrics plus the two E2.3 citation metrics.
+
+    The two new fields are None when the run did not measure them (a record
+    written before E2.3), never 0.  They are left out of model_dump so the
+    eight-key projection of the harness metrics stays the contract of that
+    method; to_json_line, which owns the JSONL contract, writes them too.
+    """
 
     recall_at_10: MeasuredFloat
     article_recall_at_10: MeasuredFloat
@@ -45,6 +56,18 @@ class RecordMetrics(BaseModel):
     citation_precision: MeasuredFloat
     citation_coverage: MeasuredFloat
     groundedness: MeasuredFloat
+    citation_groundedness: MeasuredFloat | None = Field(default=None, exclude=True)
+    gold_citation_share: MeasuredFloat | None = Field(default=None, exclude=True)
+
+    @model_validator(mode="after")
+    def _cobertura_e_share_nao_divergem(self) -> RecordMetrics:
+        if self.gold_citation_share is not None and (
+            abs(self.gold_citation_share - self.citation_coverage) > 1e-12
+        ):
+            raise ValueError(
+                "metricas: gold_citation_share e citation_coverage sao a mesma metrica e divergem"
+            )
+        return self
 
 
 class IndexTrace(BaseModel):
@@ -199,11 +222,18 @@ def to_json_line(record: QuestionRecord) -> str:
 
     allow_nan=False is deliberate: a NaN that reached this point would produce
     a file no JSON consumer (and no diagnose run) could read back honestly.
+
+    The two E2.3 metrics carry Field(exclude=True) so model_dump keeps the
+    eight-key harness projection; this writer owns the record contract and
+    adds both names (null when not measured) to every answerable line.
     """
 
-    return json.dumps(
-        record.model_dump(mode="json", by_alias=True), ensure_ascii=False, allow_nan=False
-    )
+    payload = record.model_dump(mode="json", by_alias=True)
+    metricas = record.metricas
+    if metricas is not None and isinstance(payload.get("metricas"), dict):
+        payload["metricas"]["citation_groundedness"] = metricas.citation_groundedness
+        payload["metricas"]["gold_citation_share"] = metricas.gold_citation_share
+    return json.dumps(payload, ensure_ascii=False, allow_nan=False)
 
 
 def write_records(path: str | Path, records: Sequence[QuestionRecord]) -> int:

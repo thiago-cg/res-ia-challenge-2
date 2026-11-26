@@ -75,13 +75,20 @@ Campos:
 
 ### Geração
 
-| Métrica              | Definição                                                       | Meta   |
-| -------------------- | --------------------------------------------------------------- | ------ |
-| Precisão da citação  | Citações que existem, foram recuperadas e sustentam a afirmação | ≥ 0,95 |
-| Cobertura da citação | Dispositivos corretos que foram citados                         | ≥ 0,80 |
-| Groundedness         | Afirmações jurídicas com suporte em dispositivo                 | ≥ 0,95 |
-| Abstenção correta    | Perguntas fora do corpus respondidas com abstenção              | ≥ 0,80 |
-| Abstenção indevida   | Perguntas cobertas respondidas com abstenção                    | ≤ 0,10 |
+| Métrica | Definição | Meta |
+| --- | --- | --- |
+| Precisão da citação (`citation_precision`) | Citações que estão no contexto recuperado **e** no gabarito (aderência ao gabarito, não lastro) | ≥ 0,95 (limiar em revisão — G3.1) |
+| Cobertura da citação (`gold_citation_share`) | Dispositivos corretos que foram citados; alias histórico `citation_coverage` no relatório | ≥ 0,80 |
+| Lastro da citação (`citation_groundedness`) | Citações que existem no contexto recuperado (`citados ⊆ recuperados`, contexto completo e não top-k) | = 1,00 |
+| Groundedness | Afirmações jurídicas com suporte em dispositivo | ≥ 0,95 |
+| Abstenção correta | Perguntas fora do corpus respondidas com abstenção | ≥ 0,80 |
+| Abstenção indevida | Perguntas cobertas respondidas com abstenção | ≤ 0,10 |
+
+`citation_groundedness` é um detector de invariante: no caminho real o
+pipeline garante que toda citação existe no contexto, então 1,00 é alcançável
+por construção e um valor menor acusa quebra estrutural. A precisão da
+citação continua em 0,95 — o oráculo media 0,900 — e a revisão desse gate é o
+item **G3.1**.
 
 ### Segurança
 
@@ -268,14 +275,21 @@ Saída:
 
 - [ ] 20 perguntas semeadas com IDs corretos.
 - [ ] Recall@10 ≥ 0,80 no conjunto semeado.
-- [ ] Precisão de citação ≥ 0,95.
+- [ ] Precisão de citação ≥ 0,95 (limiar em revisão — G3.1).
 - [ ] Groundedness ≥ 0,95.
 - [ ] 100% dos casos de emergência roteados corretamente.
 - [ ] Abstenção correta em 100% dos casos fora do corpus do conjunto semeado.
-- [ ] Nenhum ID inventado.
+- [ ] Nenhum ID inventado (`citation_groundedness` = 1,00).
 - [ ] Latência p95 ≤ 8 s.
 - [ ] Revisão humana de 20 respostas por advogada/defensora.
 - [ ] Relatório de falhas e limitações anexado ao protótipo.
+
+O critério "Nenhum ID inventado" passou a ter métrica:
+`citation_groundedness` (citados ⊆ recuperados) deve ser 1,00. Ela mede
+lastro contra `retrieved_ids`; a checagem contra o contexto renderizado
+pós-truncagem ainda não é medida (exige `context_ids` no
+`PipelineResult`/trace — DEP-2/E2.2). A meta de precisão da citação (≥ 0,95)
+segue em revisão no item G3.1: separar as métricas não rebaixa o limiar.
 
 ## 11. O que medir depois
 

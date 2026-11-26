@@ -34,6 +34,7 @@ if str(ROOT) not in sys.path:
 
 from src.eval.metrics import (  # noqa: E402
     abstention_accuracy,
+    citation_groundedness,
     latency_percentiles,
     recall_at_k,
 )
@@ -56,7 +57,8 @@ class Params:
     recall_limiar: float = DEFAULT_THRESHOLDS["recall_at_10"]
     pool_ceiling: float = 0.90
     p5_margin: float = 0.10
-    citation_limiar: float = 0.80
+    citation_limiar: float = 0.80  # documentado como gold_citation_share
+    citation_groundedness_limiar: float = 1.0  # NOVO (E2.3)
     abstention_limiar: float = 0.80
     latency_limiar_ms: float = 8000.0
     min_n: int = 10
@@ -69,6 +71,7 @@ class Params:
             "pool_ceiling": self.pool_ceiling,
             "p5_margin": self.p5_margin,
             "citation_limiar": self.citation_limiar,
+            "citation_groundedness_limiar": self.citation_groundedness_limiar,
             "abstention_limiar": self.abstention_limiar,
             "latency_limiar_ms": self.latency_limiar_ms,
             "min_n": self.min_n,
@@ -107,6 +110,20 @@ class PoolStats:
     motivo: str | None = None
 
 
+@dataclass
+class CitationStats:
+    """Citation adherence (gold share) and grounding (cited subset of context)."""
+
+    gold_share: float | None = None
+    coverage: float | None = None
+    groundedness: float | None = None
+    origem: str | None = None  # "metricas" | "recalculado" | "misto"
+    n_com_citacao: int = 0
+    n_sem_citacao: int = 0
+    fora: list[str] = field(default_factory=list)
+    qids: list[str] = field(default_factory=list)
+
+
 def _num(value: float | None) -> float | None:
     """Round only for output; every decision uses the full value."""
 
@@ -127,6 +144,60 @@ def _metric_rows(records: Sequence[QuestionRecord]) -> list[RecordMetrics]:
         if record.metricas is not None:
             rows.append(record.metricas)
     return rows
+
+
+def _gold_share(metric: RecordMetrics) -> float | None:
+    """Nome novo quando medido; senão o nome histórico (mesma fórmula)."""
+
+    if metric.gold_citation_share is not None:
+        return metric.gold_citation_share
+    return metric.citation_coverage
+
+
+def _citation_groundedness(record: QuestionRecord) -> tuple[float | None, str]:
+    """Valor medido, ou recalculado do próprio registro (D9), com origem declarada."""
+
+    stored = None if record.metricas is None else record.metricas.citation_groundedness
+    if stored is not None:
+        return float(stored), "metricas"
+    if not record.geracao.citacoes:
+        return 1.0, "recalculado(vazio)"
+    return citation_groundedness(record.geracao.citacoes, record.retrieved), "recalculado"
+
+
+def _citation_stats(answerable: Sequence[QuestionRecord]) -> CitationStats:
+    """Agrega aderência e lastro sobre as linhas respondíveis, uma vez por diagnose."""
+
+    metrics = _metric_rows(answerable)
+    gold_values = [value for metric in metrics if (value := _gold_share(metric)) is not None]
+    coverage_values = [metric.citation_coverage for metric in metrics]
+    pairs = [_citation_groundedness(record) for record in answerable]
+    grounded_values = [value for value, _ in pairs if value is not None]
+    if not answerable:
+        origem: str | None = None
+    elif all(item == "metricas" for _, item in pairs):
+        origem = "metricas"
+    elif all(item.startswith("recalculado") for _, item in pairs):
+        origem = "recalculado"
+    else:
+        origem = "misto"
+
+    stats = CitationStats(
+        gold_share=_mean(gold_values),
+        coverage=_mean(coverage_values),
+        groundedness=_mean(grounded_values),
+        origem=origem,
+        n_com_citacao=sum(1 for record in answerable if record.geracao.citacoes),
+        n_sem_citacao=sum(1 for record in answerable if not record.geracao.citacoes),
+    )
+    for record in answerable:
+        context = set(record.retrieved)
+        missing = [cited for cited in record.geracao.citacoes if cited not in context]
+        if not missing:
+            continue
+        stats.qids.append(record.qid)
+        stats.fora.extend(cited for cited in missing if cited not in stats.fora)
+    return stats
 
 
 def _pool_of(record: QuestionRecord) -> dict[str, list[str]] | None:
@@ -258,11 +329,13 @@ def _rules(
     funil: Mapping[str, Any],
     pool: PoolStats,
     params: Params,
+    citacao: CitationStats,
 ) -> list[Rule]:
     metrics = _metric_rows(answerable)
     n_answerable = len(answerable)
     recall = funil.get(f"recall_at_{params.top_k}")
-    coverage = _mean([metric.citation_coverage for metric in metrics])
+    coverage = citacao.gold_share
+    grounded_value = citacao.groundedness
     ground = _mean([metric.groundedness for metric in metrics])
     rules: list[Rule] = []
 
@@ -311,6 +384,13 @@ def _rules(
         and recall >= params.recall_limiar
         and coverage < linha_p5
     )
+    p5_variante = (
+        "lastro_quebrado"
+        if p5_disparou
+        and grounded_value is not None
+        and grounded_value < params.citation_groundedness_limiar - 1e-12
+        else None
+    )
     exemplos = [
         record.qid
         for record in answerable
@@ -329,9 +409,14 @@ def _rules(
             disparou=p5_disparou,
             confianca_valor=coverage,
             confianca_limiar=linha_p5,
+            variante=p5_variante,
             evidencia={
                 f"recall_at_{params.top_k}": _num(recall),
-                "citation_coverage": _num(coverage),
+                "citation_coverage": _num(citacao.coverage),
+                "gold_citation_share": _num(coverage),
+                "citation_groundedness": _num(grounded_value),
+                "n_com_citacao": citacao.n_com_citacao,
+                "origem": citacao.origem,
                 "linha_p5": _num(linha_p5),
                 "margem_p5": params.p5_margin,
                 "exemplos": exemplos[:10],
@@ -351,12 +436,22 @@ def _rules(
     p6_variant: str | None = None
     p6_confianca_valor: float | None = None
     p6_evidence: dict[str, Any] = {
-        "citation_coverage": _num(coverage),
+        "citation_coverage": _num(citacao.coverage),
+        "gold_citation_share": _num(coverage),
+        "citation_groundedness": _num(grounded_value),
+        "n_com_citacao": citacao.n_com_citacao,
+        "origem": citacao.origem,
         "limiar_citation": params.citation_limiar,
         "judge_answer_correctness": _num(correctness),
         "n_efetivo": n_answerable,
     }
-    if p6_disparou and correctness is not None and correctness >= 0.5:
+    if grounded_value is not None and (
+        grounded_value < params.citation_groundedness_limiar - 1e-12
+    ):
+        # Sem lastro, citar nao e premissa valida: a conclusao muda de natureza.
+        p6_variant = "cita_fora_do_contexto"
+        p6_confianca_valor = grounded_value
+    elif p6_disparou and correctness is not None and correctness >= 0.5:
         # The coverage is high and the answer is right: nothing to conclude.
         p6_disparou = False
     elif p6_disparou and correctness is None:
@@ -379,6 +474,41 @@ def _rules(
             confianca_limiar=params.citation_limiar,
             variante=p6_variant,
             evidencia=p6_evidence,
+        )
+    )
+
+    # ------------------------------------------------------------- P3-lastro (5.3/5.4)
+    # Regra própria: P5 só avalia com recall >= limiar e P6/P3 só com
+    # gold share >= 0.80; sem esta regra uma violação de lastro num run de
+    # cobertura baixa desapareceria.
+    p3_lastro_disparou = (
+        grounded_value is not None and grounded_value < params.citation_groundedness_limiar - 1e-12
+    )
+    rules.append(
+        Rule(
+            padrao="P3-lastro",
+            regra="5.3/5.4 (lastro)",
+            etapa="metrica",
+            valor=grounded_value,
+            limiar=params.citation_groundedness_limiar,
+            n_efetivo=citacao.n_com_citacao,
+            disparou=p3_lastro_disparou,
+            confianca_valor=grounded_value,
+            confianca_limiar=params.citation_groundedness_limiar,
+            absoluta=True,
+            variante="cita_fora_do_contexto" if p3_lastro_disparou else None,
+            evidencia={
+                "citation_groundedness": _num(grounded_value),
+                "limiar": params.citation_groundedness_limiar,
+                "n_com_citacao": citacao.n_com_citacao,
+                "n_sem_citacao": citacao.n_sem_citacao,
+                "citacoes_fora_do_contexto": citacao.fora[:10],
+                "qids_com_citacao_fora": citacao.qids[:10],
+                "origem": citacao.origem,
+                "nota": (
+                    "lastro medido contra retrieved_ids; contra o contexto renderizado: nao_medido"
+                ),
+            },
         )
     )
 
@@ -628,6 +758,16 @@ def _not_measured(
                 "como_medir": "DEP-2: o adaptador real preenche a latência por etapa",
             }
         )
+    entries.append(
+        {
+            "campo": "citation_groundedness (contra o contexto renderizado)",
+            "efeito": ["P3-lastro-estrito"],
+            "como_medir": (
+                "exige os context_ids pós-truncagem no PipelineResult/trace "
+                "(DEP-2/E2.2); hoje o lastro é medido contra retrieved_ids"
+            ),
+        }
+    )
     del rules  # kept in the signature: future rules may add their own entries
     return entries
 
@@ -642,6 +782,7 @@ def _consistency(
 
     divergencias: list[dict[str, Any]] = []
     metrics = _metric_rows(answerable)
+    citacao = _citation_stats(answerable)
     computed: dict[str, float | None] = {
         "recall_at_10": _mean([metric.recall_at_10 for metric in metrics]),
         "article_recall_at_10": _mean([metric.article_recall_at_10 for metric in metrics]),
@@ -650,6 +791,8 @@ def _consistency(
         "ndcg_at_10": _mean([metric.ndcg_at_10 for metric in metrics]),
         "citation_precision": _mean([metric.citation_precision for metric in metrics]),
         "citation_coverage": _mean([metric.citation_coverage for metric in metrics]),
+        "gold_citation_share": citacao.gold_share,
+        "citation_groundedness": citacao.groundedness,
         "groundedness": _mean([metric.groundedness for metric in metrics]),
     }
     for name, value in computed.items():
@@ -709,7 +852,8 @@ def analyse(
     funil["gold_ausente_em_todos_os_pools"] = pool.golds_ausentes if pool.n_efetivo else []
     funil["contribuicao_por_fonte"] = pool.contribuicao
 
-    rules = _rules(records, answerable, funil, pool, params)
+    citacao = _citation_stats(answerable)
+    rules = _rules(records, answerable, funil, pool, params, citacao)
 
     avaliadas: list[dict[str, Any]] = []
     conclusoes: list[dict[str, Any]] = []
@@ -747,6 +891,14 @@ def analyse(
             "por_categoria": por_categoria,
         },
         "funil": funil,
+        "citacao": {
+            "gold_citation_share": _num(citacao.gold_share),
+            "citation_coverage": _num(citacao.coverage),
+            "citation_groundedness": _num(citacao.groundedness),
+            "n": len(answerable),
+            "n_com_citacao": citacao.n_com_citacao,
+            "origem": citacao.origem,
+        },
         "avaliadas": avaliadas,
         "conclusoes": conclusoes,
         "suprimidas": suprimidas,
@@ -804,6 +956,32 @@ def _markdown(payload: Mapping[str, Any]) -> str:
         lines.append(f"| R@50 do pool | não medido ({motivo}) |")
     else:
         lines.append(f"| R@50 do pool | {melhor} (melhor fonte) |")
+    lines.append("")
+
+    citacao = payload.get("citacao") or {}
+    n_citacao = citacao.get("n")
+    n_com_citacao = citacao.get("n_com_citacao")
+
+    def celula(value: Any) -> str:
+        return "não medido" if value is None else str(value)
+
+    lines.append("## Citação")
+    lines.append("")
+    lines.append("| métrica | valor | n |")
+    lines.append("| --- | --- | --- |")
+    lines.append(
+        "| gold_citation_share (aderência ao gabarito) | "
+        f"{celula(citacao.get('gold_citation_share'))} | {n_citacao} |"
+    )
+    lines.append(
+        "| citation_coverage (alias histórico) | "
+        f"{celula(citacao.get('citation_coverage'))} | {n_citacao} |"
+    )
+    lines.append(
+        "| citation_groundedness (lastro no contexto) | "
+        f"{celula(citacao.get('citation_groundedness'))} | {n_citacao} "
+        f"({n_com_citacao} com citação) |"
+    )
     lines.append("")
 
     lines.append("## Conclusões")
@@ -886,7 +1064,21 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--recall-limiar", type=float, default=DEFAULT_THRESHOLDS["recall_at_10"])
     parser.add_argument("--pool-ceiling", type=float, default=0.90)
     parser.add_argument("--p5-margin", type=float, default=0.10)
-    parser.add_argument("--citation-limiar", type=float, default=0.80)
+    parser.add_argument(
+        "--citation-limiar",
+        type=float,
+        default=0.80,
+        help=(
+            "limiar de gold_citation_share; o nome histórico citation_coverage "
+            "continua aceito em --report"
+        ),
+    )
+    parser.add_argument(
+        "--citation-groundedness-limiar",
+        type=float,
+        default=1.0,
+        help="limiar de citation_groundedness (lastro no contexto; padrão 1.0)",
+    )
     parser.add_argument("--abstention-limiar", type=float, default=0.80)
     parser.add_argument("--latency-limiar-ms", type=float, default=8000.0)
     parser.add_argument("--min-n", type=int, default=10)
@@ -948,6 +1140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         pool_ceiling=args.pool_ceiling,
         p5_margin=args.p5_margin,
         citation_limiar=args.citation_limiar,
+        citation_groundedness_limiar=args.citation_groundedness_limiar,
         abstention_limiar=args.abstention_limiar,
         latency_limiar_ms=args.latency_limiar_ms,
         min_n=args.min_n,

@@ -29,26 +29,39 @@ artigo: avaliar só no nível do dispositivo exige mais do que o contrato promet
 
 | métrica | fórmula | limiar |
 | --- | --- | --- |
-| `citation_coverage` | \|citados ∩ ouro\| / \|ouro\| | ≥ 0,80 |
+| `gold_citation_share` | \|citados ∩ ouro\| / \|ouro\| | ≥ 0,80 |
+| `citation_groundedness` | \|citados ∩ recuperados\| / \|citados\| | = 1,00 |
 | `citation_precision` | \|citados ∩ (recuperados ∩ ouro)\| / \|citados\| | ≥ 0,95 |
 
-### Aviso sobre `citation_precision`
+`citation_groundedness` mede **lastro estrutural**: a citação existe no
+contexto recuperado (contra `retrieved_ids` completo, nunca o top-k). No
+caminho real o pipeline garante a propriedade (`parse_llm_output` filtra
+`allowed_ids`, `_render_answer` levanta `InvalidCitation`, `verify()` cobra o
+par recuperado), então 1,00 é alcançável por construção; cair abaixo disso é
+sinal de quebra estrutural, não de qualidade. Sem citação a métrica é 1,0
+(vacuamente), e o caso "não citou" é medido por `gold_citation_share`.
 
-A implementação atual não mede "a citação tem lastro no contexto", mede
-"a citação é um dos dispositivos do gabarito". Uma resposta que cita um
-dispositivo recuperado, pertinente e correto, mas que não está na lista-ouro,
-conta como imprecisão. Com um gabarito de 16 dispositivos num corpus de 4.933,
-o teto prático dessa métrica é baixo: a rodada end-to-end mediu 0,242.
+`citation_coverage` continua no relatório como **alias exato** de
+`gold_citation_share` (mesma chave JSON, mesmo número): os relatórios de
+`data/eval/*.json` e os scripts de benchmark dependem do nome histórico.
+Nenhuma métrica antiga mudou de fórmula, de valor ou de limiar.
 
-Isso não é um problema do gerador, é da métrica. Duas saídas possíveis:
+### Aviso sobre `citation_precision` (em revisão: G3.1)
 
-1. separar em `citation_groundedness` (citado ⊆ recuperado, mede alucinação) e
-   `gold_citation_share` (citado ∩ ouro, mede aderência ao gabarito);
-2. manter a métrica e baixar o limiar para um valor compatível com o gabarito.
+A implementação não mede "a citação tem lastro no contexto", mede "a citação
+é um dos dispositivos do gabarito". Uma resposta que cita um dispositivo
+recuperado, pertinente e correto, mas que não está na lista-ouro, conta como
+imprecisão. Com um gabarito de 16 dispositivos num corpus de 4.933, o teto
+prático dessa métrica é baixo: a rodada end-to-end mediu 0,242; o oráculo
+(gabarito injetado como contexto) mediu 0,900, ainda abaixo de 0,95. O
+limiar continua em 0,95 e a revisão do gate é o item **G3.1** — separar as
+métricas não rebaixa nem reinterpreta esta.
 
-Nenhuma das duas foi aplicada nesta rodada: a decisão fica registrada e a
-métrica continua como estava, para não quebrar a comparabilidade com os
-relatórios anteriores.
+**Não medido nesta rodada:** `citation_groundedness` contra o **contexto
+renderizado** (pós-truncagem). O lastro é medido contra `retrieved_ids`, que é
+o que o registro v1 carrega; os `context_ids` pós-truncagem exigem um campo
+novo no `PipelineResult`/trace (DEP-2/E2.2). Também não foram reexecutados os
+braços A2–A6 para obter os valores medidos ponta a ponta.
 
 ## Fidelidade
 

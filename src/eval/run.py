@@ -22,14 +22,16 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, computed_field, model_validator
 
 from src.eval.metrics import (
     abstention_accuracy,
     article_recall_at_k,
     citation_coverage,
+    citation_groundedness,
     citation_precision,
     emergency_routing,
+    gold_citation_share,
     groundedness,
     latency_percentiles,
     mrr_at_k,
@@ -77,9 +79,10 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
     "recall_per_question": 0.70,
     "mrr_at_10": 0.60,
     "ndcg_at_10": 0.70,
-    "citation_precision": 0.95,
-    "citation_coverage": 0.80,
+    "citation_precision": 0.95,  # intocado (G3.1 decide o resto)
+    "gold_citation_share": 0.80,  # herda o 0.80 de citation_coverage
     "groundedness": 0.95,
+    "citation_groundedness": 1.0,  # invariante, alcancavel por construcao
     "abstention_accuracy": 0.80,
     "emergency_routing": 1.0,
     # Maximum, not minimum: latency above this value fails the threshold.
@@ -129,12 +132,40 @@ class MetricSet(BaseModel):
     mrr_at_10: float = 0.0
     ndcg_at_10: float = 0.0
     citation_precision: float = 0.0
-    citation_coverage: float = 0.0
     groundedness: float = 0.0
+    # E2.3: campos novos depois dos legados, para nao deslocar as 8 posicoes.
+    # gold_citation_share e a metrica que citation_coverage sempre significou;
+    # citation_groundedness e None quando a rodada nao a mediu (relatorio
+    # pre-G3 continua valido e nunca le como 0.0).
+    gold_citation_share: float = 0.0
+    citation_groundedness: float | None = None
     abstention_accuracy: float | None = 0.0
     emergency_routing: float | None = 0.0
     latency_p50_ms: float = 0.0
     latency_p95_ms: float = 0.0
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def citation_coverage(self) -> float:
+        """Historical name for gold_citation_share; one source, cannot diverge."""
+
+        return self.gold_citation_share
+
+    @model_validator(mode="before")
+    @classmethod
+    def _aceita_o_nome_legado(cls, data: Any) -> Any:
+        """Reports and calls written before G3 pass citation_coverage on input."""
+
+        if not isinstance(data, dict):
+            return data
+        payload = dict(data)
+        legado = payload.pop("citation_coverage", None)
+        if legado is not None:
+            atual = payload.get("gold_citation_share")
+            if atual is not None and abs(float(atual) - float(legado)) > 1e-12:
+                raise ValueError("citation_coverage e gold_citation_share divergem")
+            payload["gold_citation_share"] = legado if atual is None else atual
+        return payload
 
 
 class Aggregate(MetricSet):
@@ -245,6 +276,10 @@ def _question_metrics(question: EvalQuestion, result: PipelineResult) -> dict[st
             "citation_precision": 0.0,
             "citation_coverage": 0.0,
             "groundedness": 0.0,
+            # placeholder de zeros; nunca entra na media (a agregacao filtra
+            # _is_answerable).  O registro desta linha e metricas=None.
+            "gold_citation_share": 0.0,
+            "citation_groundedness": 0.0,
         }
 
     expected = question.device_ids
@@ -256,6 +291,8 @@ def _question_metrics(question: EvalQuestion, result: PipelineResult) -> dict[st
         "ndcg_at_10": ndcg_at_k(result.retrieved_ids, expected, K),
         "citation_precision": citation_precision(result.citations, result.retrieved_ids, expected),
         "citation_coverage": citation_coverage(result.citations, expected),
+        "gold_citation_share": gold_citation_share(result.citations, expected),
+        "citation_groundedness": citation_groundedness(result.citations, result.retrieved_ids),
         "groundedness": groundedness(result.claims_supported),
     }
 
@@ -356,7 +393,10 @@ def _aggregate(questions: Sequence[EvalQuestion], results: Sequence[PipelineResu
         mrr_at_10=_mean([item["mrr_at_10"] for item in answerable]),
         ndcg_at_10=_mean([item["ndcg_at_10"] for item in answerable]),
         citation_precision=_mean([item["citation_precision"] for item in answerable]),
-        citation_coverage=_mean([item["citation_coverage"] for item in answerable]),
+        gold_citation_share=_mean([item["gold_citation_share"] for item in answerable]),
+        citation_groundedness=(
+            _mean([item["citation_groundedness"] for item in answerable]) if answerable else None
+        ),
         groundedness=_mean([item["groundedness"] for item in answerable]),
         abstention_accuracy=abstention_value,
         emergency_routing=emergency_value,
@@ -386,6 +426,10 @@ def _question_failed(question: EvalQuestion, result: PipelineResult) -> bool:
 def _threshold_failures(report: EvalReport) -> list[str]:
     failures: list[str] = []
     for name, limit in report.thresholds.items():
+        if name == "citation_coverage":
+            # Alias de gold_citation_share: manter a chave preserva relatorios
+            # e chamadas antigas, mas avalia-la duplicaria a mesma falha.
+            continue
         value = getattr(report, name, None)
         if value is None:
             continue
@@ -428,6 +472,10 @@ def run_eval(
     active_thresholds = dict(DEFAULT_THRESHOLDS)
     if thresholds is not None:
         active_thresholds.update(thresholds)
+        if "citation_coverage" in thresholds and "gold_citation_share" not in thresholds:
+            # Override legado: espelha o valor no nome canonico; avaliar os dois
+            # produziria a mesma falha duas vezes.
+            active_thresholds["gold_citation_share"] = thresholds["citation_coverage"]
     # A single run_id for the aggregate and for every record: the sidecar has to
     # be attributable to the report it came from.
     active_run_id = run_id or datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%S")
@@ -436,7 +484,9 @@ def run_eval(
         run_id=active_run_id,
         n_questions=len(normalized),
         thresholds=active_thresholds,
-        **overall.model_dump(exclude={"count", "abstention_accuracy", "emergency_routing"}),
+        **overall.model_dump(
+            exclude={"count", "abstention_accuracy", "emergency_routing", "citation_coverage"}
+        ),
         abstention_accuracy=overall.abstention_accuracy or 0.0,
         emergency_routing=overall.emergency_routing or 0.0,
         failures=[
