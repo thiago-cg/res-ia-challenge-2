@@ -942,6 +942,34 @@ def test_adapter_nao_invoca_a_property_llm() -> None:
     assert trace.get("model", MODEL_NAME) == MODEL_NAME
 
 
+def test_single_agent_answer_traced_without_pool_names_the_production_reason() -> None:
+    """O motivo depende de COMO foi observado, nao do nome do metodo (achado e33-1)."""
+
+    pipeline = FakeTracedPipeline(
+        ApiPipelineResult(answer=_answer([_citation()]), retrieved_ids=("lmp/art1",)),
+        {"prompt_version": "v9", "model": "m-x"},
+    )
+
+    trace = make_eval_pipeline(pipeline)({"id": "q008", "pergunta": "Qual o prazo?"}).trace
+
+    motivo = trace["nao_disponivel"]["retrieval.pool"]
+    assert "hybrid_search" in motivo
+    assert "trail" not in motivo
+
+
+def test_retrieval_without_pool_is_named_as_unmeasured() -> None:
+    """retrieval sem pool nao e' medicao: omitir o motivo deixaria passar por medido."""
+
+    pipeline = FakeTracedPipeline(
+        ApiPipelineResult(answer=_answer([_citation()]), retrieved_ids=("lmp/art1",)),
+        {"retrieval": {"top_k": 10, "pool_dense": 50, "pool_fts": 50}},
+    )
+
+    trace = make_eval_pipeline(pipeline)({"id": "q009", "pergunta": "Qual o prazo?"}).trace
+
+    assert "retrieval.pool" in trace["nao_disponivel"]
+
+
 def test_trace_incompativel_falha_com_o_qid() -> None:
     """T11: container de trace desconhecido para a rodada nomeando a pergunta."""
 

@@ -234,9 +234,17 @@ def com_identidade(
     existente = out.get("nao_disponivel")
     if isinstance(existente, Mapping):
         motivos.update({str(key): str(value) for key, value in existente.items()})
-    if out.get("retrieval") is None:
+    # Um trace com "retrieval" mas sem pool nao mediu o pool: omitir o motivo ali
+    # faria um produtor incompleto passar por medido.  O texto depende de COMO o
+    # pipeline foi observado, nao do nome do metodo: o trail de agentes nao carrega
+    # pool por desenho (MOTIVO_TRAIL_POOL); o single-agent instrumentado pode medir
+    # e nao mediu (MOTIVO_POOL).
+    retrieval = out.get("retrieval")
+    pool_medido = isinstance(retrieval, Mapping) and bool(retrieval.get("pool"))
+    if not pool_medido:
+        usou_trail = isinstance(out.get("agents"), Mapping)
         motivos.setdefault(
-            "retrieval.pool", MOTIVO_TRAIL_POOL if origem == "answer_traced" else MOTIVO_POOL
+            "retrieval.pool", MOTIVO_TRAIL_POOL if usou_trail else MOTIVO_POOL
         )
     if out.get("context") is None:
         motivos.setdefault("context", MOTIVO_CONTEXT)

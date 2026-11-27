@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from scripts.diagnose import main as diagnose_main
 
+from scripts.diagnose import main as diagnose_main
 from src.eval.metrics import (
     article_recall_at_k,
     citation_coverage,
@@ -253,6 +253,61 @@ def test_p1_selection_when_recall_is_low_and_pool_reaches_gold() -> None:
     assert p1["evidencia"]["recall_at_10"] == pytest.approx(0.0)
     assert p1["evidencia"]["pool_recall_at_50"] == pytest.approx(1.0)
     assert only_evaluated(payload, "P1")["disparou"] is True
+
+
+def test_p1_with_partial_pool_is_suppressed_and_declared() -> None:
+    """Pool medido em 2/12 não sustenta "confiança alta": n e' o medido, não o total."""
+
+    records: list[dict[str, Any]] = []
+    for index in range(12):
+        gold = golds(1, start=700 + index)
+        retrieved = distractors(10, start=3000 + index * 10)
+        tr = None
+        if index < 2:
+            dense = retrieved + gold + distractors(39, start=7000 + index * 40)
+            tr = trace(trace_pool(dense))
+        records.append(
+            rec(f"q{index:03d}", gold=gold, retrieved=retrieved, citacoes=[], trace=tr)
+        )
+
+    _, code, payload, _ = run_case("d2b_p1_pool_parcial.jsonl", records)
+
+    assert code == 0
+    avaliada = only_evaluated(payload, "P1")
+    assert avaliada["disparou"] is True
+    assert avaliada["n_efetivo"] == 2
+    assert avaliada["confianca"] == "suprimida"
+    assert "P1" in {item["padrao"] for item in payload["suprimidas"]}
+    campos = {item["campo"] for item in payload["nao_medido"]}
+    assert "trace.retrieval.pool (parcial)" in campos
+
+
+def test_p1_evidence_reports_partial_coverage() -> None:
+    """Com 12/15 medidos o P1 conclui, mas a evidencia diz que o pool e' parcial."""
+
+    records: list[dict[str, Any]] = []
+    for index in range(15):
+        gold = golds(1, start=900 + index)
+        retrieved = distractors(10, start=3600 + index * 10)
+        tr = None
+        if index < 12:
+            dense = retrieved + gold + distractors(39, start=7600 + index * 40)
+            tr = trace(trace_pool(dense))
+        records.append(
+            rec(f"q{index:03d}", gold=gold, retrieved=retrieved, citacoes=[], trace=tr)
+        )
+
+    _, code, payload, _ = run_case("d2c_p1_pool_parcial_12_de_15.jsonl", records)
+
+    assert code == 0
+    p1 = only_conclusion(payload, "P1")
+    assert p1["variante"] == "selecao"
+    assert p1["evidencia"]["n_efetivo"] == 12
+    assert p1["evidencia"]["n_respondiveis"] == 15
+    assert p1["evidencia"]["parcial"] is True
+    assert "trace.retrieval.pool (parcial)" in {
+        item["campo"] for item in payload["nao_medido"]
+    }
 
 
 def test_p1_indexing_when_pool_misses_gold() -> None:

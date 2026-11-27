@@ -103,11 +103,18 @@ class PoolStats:
     """What trace.retrieval.pool allows (and does not allow) to claim."""
 
     n_efetivo: int = 0
+    n_respondiveis: int = 0
     por_fonte: dict[str, float] = field(default_factory=dict)
     melhor_fonte: float | None = None
     contribuicao: dict[str, int] | None = None
     golds_ausentes: list[str] = field(default_factory=list)
     motivo: str | None = None
+
+    @property
+    def parcial(self) -> bool:
+        """Pool medido em parte dos respondíveis: o recall do pool e' parcial."""
+
+        return 0 < self.n_efetivo < self.n_respondiveis
 
 
 @dataclass
@@ -308,6 +315,7 @@ def _pool_stats(answerable: Sequence[QuestionRecord]) -> PoolStats:
             contribution[source] = contribution.get(source, 0) + len(hit - (union - hit))
 
     stats.n_efetivo = with_pool
+    stats.n_respondiveis = len(answerable)
     if per_source:
         stats.por_fonte = {
             source: sum(values) / len(values) for source, values in per_source.items()
@@ -340,11 +348,17 @@ def _rules(
     rules: list[Rule] = []
 
     # ---------------------------------------------------------------- P1 (5.1/5.2)
+    # O recall do pool e' medido so nos registros que TEM pool: com cobertura
+    # parcial, o n do P1 tem de ser esse, nunca o total de respondiveis (senao
+    # 2/12 medidos vira "confianca alta" sobre 12).
+    n_p1 = pool.n_efetivo if pool.n_efetivo > 0 else n_answerable
     p1_evidence: dict[str, Any] = {
         f"recall_at_{params.top_k}": _num(recall),
         "limiar_recall": params.recall_limiar,
         "pool_recall_at_50": _num(pool.melhor_fonte),
-        "n_efetivo": n_answerable,
+        "n_efetivo": n_p1,
+        "n_respondiveis": n_answerable,
+        "parcial": pool.parcial,
     }
     p1_variant: str | None = None
     p1_confianca_valor: float | None = None
@@ -366,7 +380,7 @@ def _rules(
             etapa="recuperacao",
             valor=recall,
             limiar=params.recall_limiar,
-            n_efetivo=n_answerable,
+            n_efetivo=n_p1,
             disparou=p1_disparou,
             confianca_valor=p1_confianca_valor,
             confianca_limiar=params.pool_ceiling,
@@ -732,6 +746,17 @@ def _not_measured(
                 "como_medir": (
                     "DEP-2: o adaptador real precisa preencher "
                     "trace.retrieval.pool; rodada com Postgres+Qdrant"
+                ),
+            }
+        )
+    if pool.parcial:
+        entries.append(
+            {
+                "campo": "trace.retrieval.pool (parcial)",
+                "efeito": ["P1", "P15"],
+                "como_medir": (
+                    f"pool medido em {pool.n_efetivo}/{pool.n_respondiveis} respondíveis: "
+                    "o R@50 do pool vale para essa amostra, não para a coorte"
                 ),
             }
         )
