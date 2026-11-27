@@ -29,8 +29,11 @@ from scripts.judge_run import (
     GRADE,
     RUBRIC,
     JudgeConfig,
+    JudgeEngine,
     JudgeFormatError,
     JudgeItem,
+    ModeloTracker,
+    RecordingHTTPClient,
     agreement,
     build_client,
     parse_judge_output,
@@ -427,8 +430,9 @@ def _run(
     return judge_main([*base, *(argv or [])], judge_factory=judge_factory)
 
 
-def _meta(case: Path, run_id: str = RUN_ID) -> dict[str, Any]:
-    caminho = case / "runs" / f"{run_id}.judge.meta.json"
+def _meta(case: Path, run_id: str = RUN_ID, *, dry: bool = False) -> dict[str, Any]:
+    nome = f"{run_id}.dryrun.judge.meta.json" if dry else f"{run_id}.judge.meta.json"
+    caminho = case / "runs" / nome
     assert caminho.is_file(), f"meta ausente: {caminho}"
     return json.loads(caminho.read_text(encoding="utf-8"))
 
@@ -727,7 +731,7 @@ def test_dry_run_sem_rede(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(julgados) == 5
     assert (case / "runs" / f"{RUN_ID}.dryrun.judged.jsonl").is_file()
 
-    meta = _meta(case)
+    meta = _meta(case, dry=True)
     assert meta["rede"]["chamadas_http"] == 0
     assert meta["juiz"]["dry_run"] is True
 
@@ -1487,3 +1491,94 @@ def test_conteudo_vazio_do_cliente_real_e_nomeado() -> None:
     assert {linha["status"] for linha in linhas} == {"llm_indisponivel"}
     assert all("conteudo vazio" in str(linha["error_detail"]) for linha in linhas), linhas
     assert _by_qid(_judged(case))["t001"]["judge"] is None
+
+
+# -------------------------------------------------------------------------- T23
+
+
+def test_dry_run_nao_sobrescreve_artefato_de_rodada_real() -> None:
+    """T23: todo artefato de dry-run leva .dryrun. no nome; o real fica byte-idêntico.
+
+    O incidente medido: o dry-run gravou meta e painel com o nome de uma rodada real e
+    apagou a evidência da calibração.  Agora os nomes são distintos e a colisão é exit 2.
+    """
+
+    case = _fresh("t23")
+    _write_case(case, _six_pairs()[:2])
+
+    # 1. rodada real (cliente injetado, sem rede): meta/painel/julgado com nome real
+    assert _run(case, ["--qids", "t001"], judge_factory=_factory(_FakeJudge())) == 0
+    real_meta = case / "runs" / f"{RUN_ID}.judge.meta.json"
+    real_painel = case / "runs" / f"{RUN_ID}.judge.calibracao.json"
+    real_julgado = case / "runs" / f"{RUN_ID}.judged.jsonl"
+    assert real_meta.is_file() and real_painel.is_file() and real_julgado.is_file()
+    assert _meta(case)["juiz"]["dry_run"] is False
+    meta_antes = real_meta.read_text(encoding="utf-8")
+    painel_antes = real_painel.read_text(encoding="utf-8")
+    julgado_antes = real_julgado.read_text(encoding="utf-8")
+
+    # 2. dry-run: tudo em .dryrun., nada do real muda
+    assert _run(case, ["--dry-run", "--limit", "1"]) == 0
+    assert real_meta.read_text(encoding="utf-8") == meta_antes, "meta real sobrescrito"
+    assert real_painel.read_text(encoding="utf-8") == painel_antes, "painel real sobrescrito"
+    assert real_julgado.read_text(encoding="utf-8") == julgado_antes, "julgado real sobrescrito"
+    for sufixo in (".dryrun.judge.meta.json", ".dryrun.judge.md", ".dryrun.judge.calibracao.json",
+                   ".dryrun.judged.jsonl"):
+        assert (case / "runs" / f"{RUN_ID}{sufixo}").is_file(), sufixo
+    assert _meta(case, dry=True)["juiz"]["dry_run"] is True
+
+    # 3. colisão explícita com nome real: exit 2, nada escrito
+    assert _run(case, ["--dry-run", "--limit", "1", "--meta-out", str(real_meta)]) == 2
+    assert real_meta.read_text(encoding="utf-8") == meta_antes
+    assert _run(case, ["--dry-run", "--limit", "1", "--out", str(real_julgado)]) == 2
+    assert real_julgado.read_text(encoding="utf-8") == julgado_antes
+
+
+# -------------------------------------------------------------------------- T24
+
+
+def test_modelo_servido_registrado_por_chamada() -> None:
+    """T24: openrouter/free é auto-roteador; o modelo servido vai para a evidência.
+
+    O cliente de chat descarta o corpo da resposta, então o juiz decora o httpx.Client e
+    lê o campo "model" de cada POST.  O CallRecord carrega modelo_servido e a evidência
+    grava uma linha por chamada lógica (a linha real desta rodada tem HTTP 200 sem texto).
+    """
+
+    class _HTTPComModelo:
+        def post(self, url: str, **kwargs: Any) -> httpx.Response:
+            del url, kwargs
+            return httpx.Response(
+                200,
+                json={
+                    "model": "provider/served-model:free",
+                    "choices": [{"message": {"content": _json_a()}}],
+                },
+            )
+
+        def close(self) -> None:
+            pass
+
+    tracker = ModeloTracker()
+    RecordingHTTPClient(_HTTPComModelo(), tracker).post(  # type: ignore[arg-type]
+        "https://example.invalid/api/v1/chat/completions"
+    )
+    assert tracker.contagem()["provider/served-model:free"] == 1
+
+    class _ClienteQueServe:
+        model_name = "fake"
+        version = "g6"
+
+        def complete(self, system: str, user: str, *, timeout: float = 30) -> str:
+            del system, user, timeout
+            tracker.models.append("provider/served-model:free")
+            return _json_a()
+
+    linhas: list[dict[str, Any]] = []
+    engine = JudgeEngine(
+        _ClienteQueServe(), JudgeConfig(), on_evidence=linhas.append, model_tracker=tracker
+    )
+    verdict = engine.judge(_item(), rubricas=["correcao"])
+
+    assert verdict.status == "julgado"
+    assert linhas and linhas[0]["modelo_servido"] == "provider/served-model:free"

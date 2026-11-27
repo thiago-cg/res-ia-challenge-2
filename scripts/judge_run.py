@@ -35,6 +35,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import httpx
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -520,6 +522,7 @@ class CallRecord:
     extras: Mapping[str, Any] = field(default_factory=dict)
     latency_ms: float = 0.0
     ts: str = ""
+    served_model: str | None = None
 
 
 @dataclass
@@ -638,6 +641,7 @@ def _call_payload(record: CallRecord) -> dict[str, Any]:
         "extras": dict(record.extras),
         "latency_ms": round(float(record.latency_ms), 3),
         "ts": record.ts or _now_iso(),
+        "modelo_servido": record.served_model,
     }
 
 
@@ -674,6 +678,49 @@ def build_client(
     provedor["zdr"] = bool(cfg.zdr)
     cliente.extra_payload["provider"] = provedor
     return cliente
+
+
+class ModeloTracker:
+    """Memória do campo "model" de cada resposta HTTP.
+
+    openrouter/free é um auto-roteador: o modelo que respondeu só aparece no corpo da resposta.
+    O cliente de chat descarta o corpo, então o juiz decora o httpx.Client (sem tocar em src/),
+    guarda o modelo de cada POST e lê o último visto desde o cursor de cada chamada lógica.
+    """
+
+    def __init__(self) -> None:
+        self.models: list[str] = []
+
+    def cursor(self) -> int:
+        return len(self.models)
+
+    def desde(self, cursor: int) -> str | None:
+        vistos = [modelo for modelo in self.models[cursor:] if modelo]
+        return vistos[-1] if vistos else None
+
+    def contagem(self) -> Counter[str]:
+        return Counter(modelo for modelo in self.models if modelo)
+
+
+class RecordingHTTPClient:
+    """httpx.Client decorado: registra o modelo servido e repassa a requisição intacta."""
+
+    def __init__(self, inner: httpx.Client, tracker: ModeloTracker) -> None:
+        self._inner = inner
+        self._tracker = tracker
+
+    def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        resposta = self._inner.post(url, **kwargs)
+        try:
+            dados = resposta.json()
+        except ValueError:  # corpo não-JSON não pode derrubar o juiz
+            dados = None
+        modelo = dados.get("model") if isinstance(dados, dict) else None
+        self._tracker.models.append(str(modelo) if modelo else "")
+        return resposta
+
+    def close(self) -> None:
+        self._inner.close()
 
 
 def preflight(client: LLMClient, cfg: JudgeConfig) -> None:
@@ -1144,10 +1191,12 @@ class JudgeEngine:
         on_evidence: Callable[[Mapping[str, Any]], None] | None = None,
         on_progress: Callable[[int, int, JudgeItem, Verdict], None] | None = None,
         state: RunState | None = None,
+        model_tracker: ModeloTracker | None = None,
     ) -> None:
         self.client = client
         self.cfg = cfg
         self.state = state if state is not None else RunState()
+        self.model_tracker = model_tracker
         self.on_evidence = on_evidence
         self.on_progress = on_progress
 
@@ -1196,6 +1245,7 @@ class JudgeEngine:
         detalhe: str,
         latency_ms: float,
         raw: str = "",
+        served_model: str | None = None,
     ) -> CallRecord:
         """Falha transitória do provedor: conta, tipa, decide disjuntor e faz o backoff.
 
@@ -1225,6 +1275,7 @@ class JudgeEngine:
             extras={},
             latency_ms=latency_ms,
             ts=_now_iso(),
+            served_model=served_model,
         )
         if self.state.consecutive_failures >= cfg.max_falhas_consecutivas:
             self.state.circuit_open = True
@@ -1256,11 +1307,13 @@ class JudgeEngine:
                 if erro is None
                 else _prompt_com_reparo(prompt_base, erro, chaves, raw_anterior)
             )
+            cursor_modelo = self.model_tracker.cursor() if self.model_tracker else 0
             inicio = time.monotonic()
             try:
                 raw = self.client.complete(SYSTEM_PROMPT, prompt, timeout=cfg.timeout)
             except LLMUnavailable as exc:
                 latency = (time.monotonic() - inicio) * 1000.0
+                servido = self.model_tracker.desde(cursor_modelo) if self.model_tracker else None
                 detalhe = str(exc)
                 causa = exc.__cause__
                 if isinstance(causa, ValueError) and "empty LLM content" in str(causa):
@@ -1276,12 +1329,14 @@ class JudgeEngine:
                     inputs=inputs,
                     detalhe=detalhe,
                     latency_ms=latency,
+                    served_model=servido,
                 )
                 calls.append(record)
                 self._emit(record)
                 motivo = "llm_indisponivel"
                 continue
             latency = (time.monotonic() - inicio) * 1000.0
+            servido = self.model_tracker.desde(cursor_modelo) if self.model_tracker else None
             if not str(raw or "").strip():
                 # HTTP 200 sem texto (R7 do plano: 4/37 na E2.0): transitório, não é nota.
                 record = self._falha_transporte(
@@ -1294,6 +1349,7 @@ class JudgeEngine:
                     detalhe="conteudo vazio do provedor (HTTP 200 sem texto)",
                     latency_ms=latency,
                     raw=str(raw or ""),
+                    served_model=servido,
                 )
                 calls.append(record)
                 self._emit(record)
@@ -1320,6 +1376,7 @@ class JudgeEngine:
                     extras={},
                     latency_ms=latency,
                     ts=_now_iso(),
+                    served_model=servido,
                 )
                 calls.append(record)
                 self._emit(record)
@@ -1344,6 +1401,7 @@ class JudgeEngine:
                 extras=dict(parsed["extras"]),
                 latency_ms=latency,
                 ts=_now_iso(),
+                served_model=servido,
             )
             calls.append(record)
             self._emit(record)
@@ -1487,21 +1545,24 @@ def run_calibration(
     casos: Sequence[Mapping[str, Any]],
     *,
     on_evidence: Callable[[Mapping[str, Any]], None] | None = None,
+    model_tracker: ModeloTracker | None = None,
 ) -> dict[str, Any]:
     """Roda os casos-âncora e devolve o painel (ok + falhas nomeando caso e campo)."""
 
     resultados: list[dict[str, Any]] = []
     falhas: list[dict[str, Any]] = []
     chamadas = 0
+    modelos: set[str] = set()
     for caso in casos:
         item = _calibracao_item(caso)
         rubricas = [
             "correcao" if str(nome) == "correcao" else "lastro"
             for nome in (caso.get("rubricas") or ["correcao"])
         ]
-        engine = JudgeEngine(client, cfg, on_evidence=on_evidence)
+        engine = JudgeEngine(client, cfg, on_evidence=on_evidence, model_tracker=model_tracker)
         verdict = engine.judge(item, rubricas=rubricas)
         chamadas += engine.state.logical_calls
+        modelos.update(chamada.served_model for chamada in verdict.calls if chamada.served_model)
         esperado = caso.get("esperado") or {}
         tolerancia = caso.get("tolerancia") or {}
         for nome, valores in dict(esperado).items():
@@ -1530,6 +1591,7 @@ def run_calibration(
         "casos": resultados,
         "falhas": falhas,
         "n_chamadas": chamadas,
+        "modelos_servidos": sorted(modelos),
         "gerado_em": _now_iso(),
     }
 
@@ -2038,8 +2100,23 @@ NAO_MEDIDO: tuple[dict[str, str], ...] = (
 )
 
 
-def _nao_medido(cfg: JudgeConfig) -> list[dict[str, str]]:
+def _nao_medido(cfg: JudgeConfig, *, modelo_observado: bool = True) -> list[dict[str, str]]:
     entradas = [dict(item) for item in NAO_MEDIDO]
+    if not modelo_observado:
+        entradas.insert(
+            0,
+            {
+                "campo": "modelo servido pelo provedor (auto-roteador)",
+                "efeito": (
+                    "(modelo servido não exposto) nenhuma resposta trouxe o campo model "
+                    "nesta rodada (dry-run ou cliente injetado)"
+                ),
+                "como_medir": (
+                    "rodada real: o campo model de cada resposta HTTP é gravado em "
+                    "modelo_servido na evidência e em juiz.modelo_servido no meta"
+                ),
+            },
+        )
     if cfg.dry_run:
         for campo in CAMPOS:
             entradas.insert(
@@ -2054,6 +2131,14 @@ def _nao_medido(cfg: JudgeConfig) -> list[dict[str, str]]:
 
 
 # --------------------------------------------------------------------------- relatório
+
+
+def _modelos_texto(juiz: Mapping[str, Any]) -> str:
+    bloco = juiz.get("modelo_servido") or {}
+    valores = bloco.get("valores") or {}
+    if not valores:
+        return "—"
+    return ", ".join(f"{modelo} ({quantidade})" for modelo, quantidade in valores.items())
 
 
 def _num(valor: Any, casas: int = 3) -> str:
@@ -2171,6 +2256,11 @@ def render_report(meta: Mapping[str, Any]) -> str:
         f"| sha256 do sidecar (antes) | {integridade['original_sha256_antes']} |",
         f"| sha256 do sidecar (depois) | {integridade['original_sha256_depois']} |",
         f"| original intacto | {integridade['original_intacto']} |",
+        *(
+            [f"| modelo servido (observado) | {_modelos_texto(juiz)} |"]
+            if (juiz.get("modelo_servido") or {}).get("observado")
+            else []
+        ),
         "",
         f"Comando: {meta['comando']}",
         "",
@@ -2403,8 +2493,65 @@ def _provenance(verdict: Verdict, cfg: JudgeConfig) -> dict[str, Any]:
         "status": verdict.status,
         "motivo": verdict.motivo,
         "reaproveitado": verdict.reaproveitado,
+        "dry_run": cfg.dry_run,
         "ts": _now_iso(),
     }
+
+
+def _artefatos_reais(run_id: str, runs_dir: Path) -> dict[Path, str]:
+    """Os cinco artefatos de uma rodada REAL; o dry-run nunca escreve neles (§16)."""
+
+    return {
+        runs_dir / f"{run_id}.judged.jsonl": "--out",
+        runs_dir / f"{run_id}.judge-calls.jsonl": "--evidence",
+        runs_dir / f"{run_id}.judge.meta.json": "--meta-out",
+        runs_dir / f"{run_id}.judge.calibracao.json": "painel de calibração",
+        runs_dir / f"{run_id}.judge.md": "--report",
+    }
+
+
+def _meta_de_rodada_real(path: Path) -> bool:
+    """True só quando o JSON existe e se declara explicitamente de uma rodada real."""
+
+    if not path.is_file():
+        return False
+    try:
+        dados = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(dados, dict):
+        return False
+    juiz = dados.get("juiz")
+    if isinstance(juiz, dict) and juiz.get("dry_run") is False:
+        return True
+    return dados.get("dry_run") is False
+
+
+def _proteger_artefatos_reais(
+    out: Path,
+    evidence: Path,
+    meta_out: Path,
+    report: Path,
+    reais: Mapping[Path, str],
+) -> None:
+    """O dry-run escreve só em <run>.dryrun.*; nunca sobrescreve artefato real."""
+
+    for rotulo, caminho in (
+        ("--out", out),
+        ("--evidence", evidence),
+        ("--meta-out", meta_out),
+        ("--report", report),
+    ):
+        if caminho in reais:
+            raise SetupError(
+                f"--dry-run não pode escrever {rotulo} com o nome de uma rodada real "
+                f"({caminho.name}): todo artefato de dry-run leva .dryrun. no nome"
+            )
+    if _meta_de_rodada_real(meta_out):
+        raise SetupError(
+            f"--dry-run não pode sobrescrever o meta de uma rodada real ({meta_out}): "
+            "o arquivo já existe com dry_run=false"
+        )
 
 
 def _write_json(path: str | Path, payload: Mapping[str, Any]) -> None:
@@ -2439,6 +2586,19 @@ def _painel_vazio(*, executada: bool = False) -> dict[str, Any]:
         "model": None,
         "gerado_em": _now_iso(),
     }
+
+
+def _julgado_de_dry_run(julgados: Sequence[QuestionRecord]) -> bool:
+    """True quando alguma linha julgada declara trace.judge.dry_run=true (v3+)."""
+
+    for record in julgados:
+        if record.trace is None:
+            continue
+        extra = dict(record.trace.model_extra or {})
+        prov = extra.get("judge")
+        if isinstance(prov, dict) and prov.get("dry_run") is True:
+            return True
+    return False
 
 
 def _foi_julgado(record: QuestionRecord) -> bool:
@@ -2592,25 +2752,29 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
 
     dry = bool(args.dry_run)
     runs_dir = Path(args.runs_dir).expanduser().resolve()
+    sufixo = ".dryrun" if dry else ""
+    reais = _artefatos_reais(run_id, runs_dir)
     out = (
         Path(args.out).expanduser().resolve()
         if args.out
-        else runs_dir / (f"{run_id}.dryrun.judged.jsonl" if dry else f"{run_id}.judged.jsonl")
+        else runs_dir / f"{run_id}{sufixo}.judged.jsonl"
     )
     evidence = (
         Path(args.evidence).expanduser().resolve()
         if args.evidence
-        else runs_dir / f"{run_id}.judge-calls.jsonl"
+        else runs_dir / f"{run_id}{sufixo}.judge-calls.jsonl"
     )
     meta_out = (
         Path(args.meta_out).expanduser().resolve()
         if args.meta_out
-        else runs_dir / f"{run_id}.judge.meta.json"
+        else runs_dir / f"{run_id}{sufixo}.judge.meta.json"
     )
     report = (
-        Path(args.report).expanduser().resolve() if args.report else runs_dir / f"{run_id}.judge.md"
+        Path(args.report).expanduser().resolve()
+        if args.report
+        else runs_dir / f"{run_id}{sufixo}.judge.md"
     )
-    ablation = runs_dir / f"{run_id}.judge.calibracao.json"
+    ablation = runs_dir / f"{run_id}{sufixo}.judge.calibracao.json"
     if out == sidecar:
         raise SetupError(
             "--out não pode ser o próprio sidecar: o arquivo julgado é sempre um arquivo novo"
@@ -2622,6 +2786,8 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
     ):
         if caminho == sidecar:
             raise SetupError(f"{rotulo} não pode apontar para o sidecar original")
+    if dry:
+        _proteger_artefatos_reais(out, evidence, meta_out, report, reais)
     if dry and "docs" in report.parts:
         raise SetupError(
             "--dry-run não pode gerar relatório versionado em docs/: use --report em data/eval/runs"
@@ -2676,6 +2842,9 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
     chamadas_juiz = 0
     chamadas_calibracao = 0
     preflight_calls = 0
+    tracker: ModeloTracker | None = None
+    cliente_http: RecordingHTTPClient | None = None
+    modelo_preflight: str | None = None
     erros_transporte = 0
     estado_final: dict[str, Any] = {
         "circuito_aberto": False,
@@ -2693,6 +2862,14 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
             for record in julgados
             if record.qid in origem and _foi_julgado(record)
         ]
+        if _julgado_de_dry_run(julgados):
+            # Mesma regra do §16: dado de dry-run não vira artefato com nome de rodada real.
+            if args.meta_out is None or args.report is None:
+                raise SetupError(
+                    "--report-only sobre um julgado de dry-run não escreve artefato com nome de "
+                    "rodada real: passe --meta-out e --report com .dryrun. no nome"
+                )
+            cfg = replace(cfg, dry_run=True)
         reaproveitadas = int((anterior.get("julgamento") or {}).get("reaproveitadas") or 0)
         painel_calibracao = dict(juiz_anterior.get("calibracao") or painel_calibracao)
         p13_block = dict(juiz_anterior.get("p13") or p13_block)
@@ -2714,9 +2891,13 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
                 raise SetupError(f"configuração do provedor inválida: {exc}") from exc
             if not str(getattr(settings, "openrouter_api_key", "") or "").strip():
                 raise SetupError("OPENROUTER_API_KEY ausente: configure a chave ou use --dry-run")
-            client = build_client(cfg, settings=settings)
+            tracker = ModeloTracker()
+            cliente_http = RecordingHTTPClient(httpx.Client(), tracker)
+            client = build_client(cfg, settings=settings, http_client=cliente_http)
+            cursor_preflight = tracker.cursor()
             preflight(client, cfg)
             preflight_calls = 1
+            modelo_preflight = tracker.desde(cursor_preflight)
 
         def _emit_evidence(payload: Mapping[str, Any]) -> None:
             append_line(evidence, payload)
@@ -2726,11 +2907,18 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
         if cfg.calibration:
             casos = load_calibration(args.calibration_file)
             # A calibração também é chamada paga: entra na evidência append-only.
-            painel_calibracao = run_calibration(client, cfg, casos, on_evidence=escritor)
+            painel_calibracao = run_calibration(
+                client, cfg, casos, on_evidence=escritor, model_tracker=tracker
+            )
             painel_calibracao["executada"] = True
+            _write_json(ablation, painel_calibracao)
         else:
             painel_calibracao = _painel_vazio(executada=False)
-        _write_json(ablation, painel_calibracao)
+            # Painel de outra rodada é evidência: "--no-calibration" não apaga nem finge.
+            if ablation.is_file():
+                painel_calibracao["painel_preservado"] = True
+            else:
+                _write_json(ablation, painel_calibracao)
         if cfg.require_calibration and not painel_calibracao.get("ok"):
             print(
                 f"calibração reprovada: ver {ablation}; o arquivo julgado NÃO foi escrito",
@@ -2743,6 +2931,7 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
             cfg,
             on_evidence=escritor,
             on_progress=(_progress_printer if cfg.progress else None),
+            model_tracker=tracker,
         )
         indice = load_evidence_index(evidence, protocolo=cfg.protocolo) if args.resume else {}
         total = len(items)
@@ -2785,6 +2974,8 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
             "orcamento_esgotado": engine.state.budget_exhausted,
         }
         resultados = [_resultado_do_item(item, verdicts[item.qid]) for item in items]
+        if cliente_http is not None:
+            cliente_http.close()
 
         linhas: list[str] = []
         com_judge = 0
@@ -2897,6 +3088,7 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
         "min_interval": cfg.min_interval,
         "zdr": cfg.zdr,
         "data_collection": cfg.data_collection,
+        "preflight_modelo_servido": modelo_preflight,
         "nota": (
             "chamadas_logicas conta cada complete(); chamadas_http é piso porque o cliente "
             "retenta 429/5xx internamente"
@@ -2920,6 +3112,13 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
             ),
             "nota": "--report-only não faz rede: agrega a partir do arquivo julgado",
         }
+
+    if args.report_only:
+        modelos_observados: Counter[str] = Counter(
+            (juiz_anterior.get("modelo_servido") or {}).get("valores") or {}
+        )
+    else:
+        modelos_observados = tracker.contagem() if tracker is not None else Counter()
 
     coorte = dict(resumo["coorte"])
     coorte.update(
@@ -2974,6 +3173,18 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
             "repeat_seed": SAMPLE_SEED,
             "as_of": as_of.isoformat(),
             "provider": {"data_collection": cfg.data_collection, "zdr": cfg.zdr},
+            "modelo_servido": {
+                "observado": bool(modelos_observados),
+                "valores": dict(sorted(modelos_observados.items())),
+                "fonte": (
+                    "campo 'model' da resposta HTTP, por chamada; a evidência grava "
+                    "modelo_servido em cada linha"
+                ),
+                "nota": (
+                    "openrouter/free é auto-roteador: o modelo servido não é o modelo pedido. "
+                    "O campo abaixo é a rota; juiz.modelo_servido é o que respondeu."
+                ),
+            },
             "p13": p13_block,
             "calibracao": painel_calibracao,
         },
@@ -2984,7 +3195,7 @@ def _run(args: argparse.Namespace, *, judge_factory: Callable[..., Any] | None =
         "concordancia": concordancia,
         "matrizes": resumo["matrizes"],
         "integridade": integridade,
-        "nao_medido": _nao_medido(cfg),
+        "nao_medido": _nao_medido(cfg, modelo_observado=bool(modelos_observados)),
         "arquivos": {
             "julgado": str(out),
             "evidencia": str(evidence),
