@@ -410,7 +410,9 @@ def get_encoder(settings: Any) -> Encoder:
             timeout=float(getattr(settings, "openrouter_timeout", 60.0)),
             max_retries=int(getattr(settings, "openrouter_max_retries", 2)),
             data_collection=getattr(settings, "openrouter_data_collection", "deny"),
-            zdr=bool(getattr(settings, "openrouter_zdr", True)),
+            # No bool() here: None means "do not send the key", the same rule as
+            # the chat client.  Coercing it would turn "unset" into zdr=false.
+            zdr=getattr(settings, "openrouter_zdr", True),
             site_url=str(getattr(settings, "openrouter_site_url", "") or ""),
             app_name=str(getattr(settings, "openrouter_app_name", "") or ""),
             query_instruction=str(getattr(settings, "openrouter_query_instruction", "") or ""),

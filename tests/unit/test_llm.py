@@ -447,9 +447,15 @@ def test_get_llm_omits_zdr_when_settings_say_none() -> None:
         client.close()
 
 
-def test_get_llm_keeps_the_fail_closed_zdr_default() -> None:
+def test_get_llm_keeps_the_fail_closed_zdr_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from src.config import Settings
 
+    # _env_file=None only disables the file; os.environ still wins.  Pin the
+    # variable so the default assertion does not depend on the shell that runs
+    # the suite in free-endpoint mode (OPENROUTER_ZDR=false).
+    monkeypatch.setenv("OPENROUTER_ZDR", "true")
     settings = Settings(_env_file=None, llm_provider="openrouter", openrouter_api_key="k")
     assert settings.openrouter_zdr is True
     client = get_llm(settings, model="openrouter/free")
