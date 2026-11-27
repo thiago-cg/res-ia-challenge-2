@@ -24,6 +24,8 @@ from typing import Any
 
 import httpx
 import pytest
+
+from scripts.diagnose import main as diagnose_main
 from scripts.judge_run import (
     CAMPOS_CONTRATO,
     GRADE,
@@ -43,8 +45,6 @@ from scripts.judge_run import (
     wilson_interval,
 )
 from scripts.judge_run import main as judge_main
-
-from scripts.diagnose import main as diagnose_main
 from src.config import Settings
 from src.eval.records import JudgeRecord, parse_record
 from src.generate.llm import LLMUnavailable, OpenRouterLLM
