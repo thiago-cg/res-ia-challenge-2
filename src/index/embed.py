@@ -206,7 +206,7 @@ class OpenRouterEncoder:
         timeout: float = 60.0,
         max_retries: int = 2,
         data_collection: Literal["deny", "allow"] = "deny",
-        zdr: bool = True,
+        zdr: bool | None = True,
         site_url: str = "",
         app_name: str = "",
         query_instruction: str = "",
@@ -264,16 +264,20 @@ class OpenRouterEncoder:
         return headers
 
     def _payload(self, batch: list[str]) -> dict[str, Any]:
+        provider: dict[str, Any] = {
+            "data_collection": self.data_collection,
+            "allow_fallbacks": True,
+        }
+        # None means "do not send the key": the chat client uses the same rule, and
+        # sending a null here would be read as an undeclared policy, not as "off".
+        if self.zdr is not None:
+            provider["zdr"] = bool(self.zdr)
         return {
             "model": self.model_name,
             "input": batch,
             "dimensions": self.dimension,
             "encoding_format": "float",
-            "provider": {
-                "data_collection": self.data_collection,
-                "zdr": self.zdr,
-                "allow_fallbacks": True,
-            },
+            "provider": provider,
         }
 
     def close(self) -> None:

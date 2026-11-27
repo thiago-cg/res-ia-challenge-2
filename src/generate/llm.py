@@ -16,6 +16,27 @@ class LLMUnavailable(Exception):
     """Raised when the LLM cannot produce a response after retries."""
 
 
+class LLMEmptyContent(LLMUnavailable):
+    """Every attempt answered HTTP 200 with no usable text.
+
+    The gateway does this under load without failing the request, so it has to
+    be retried like a 429 and not like a bad prompt.  It stays a distinct type
+    because the attempt count and the last reason are what tell an operator
+    whether the run hit a flaky free endpoint or a model that answers nothing.
+    """
+
+    def __init__(self, attempts: int, last_reason: str) -> None:
+        self.attempts = attempts
+        self.last_reason = last_reason
+        super().__init__(
+            f"LLM returned empty content after {attempts} attempts (last reason: {last_reason})"
+        )
+
+
+class _EmptyContent(ValueError):
+    """Internal: a 200 whose payload carries no usable content string."""
+
+
 _RATE_LOCK = threading.Lock()
 _RATE_LAST_AT: float | None = None
 
@@ -187,9 +208,12 @@ class _HTTPLLM:
     def _extract(self, response: httpx.Response) -> str:
         data = response.json()
         content = data["choices"][0]["message"]["content"]
-        if not isinstance(content, str) or not content:
-            raise ValueError("empty LLM content")
+        if not isinstance(content, str) or not content.strip():
+            raise _EmptyContent("empty LLM content")
         return content
+
+    def _client_error_message(self, status_code: int) -> str:
+        return f"LLM request failed with status {status_code}"
 
     def complete(self, system: str, user: str, *, timeout: float = 30) -> str:
         attempts = self.max_retries + 1
@@ -219,16 +243,28 @@ class _HTTPLLM:
                         attempt + 1,
                     )
                 elif response.status_code >= 400:
-                    raise LLMUnavailable(f"LLM request failed with status {response.status_code}")
+                    # 4xx is a client/policy problem, not a transient one: retrying
+                    # only spends quota, so fail now with the actionable message.
+                    raise LLMUnavailable(self._client_error_message(response.status_code))
                 else:
                     try:
                         return self._extract(response)
+                    except _EmptyContent:
+                        # A 200 without text is transient (free models do it under
+                        # load) and must use the same budget/backoff as a 429.
+                        last_error = "empty content"
+                        logger.warning(
+                            "LLM returned empty content attempt=%s",
+                            attempt + 1,
+                        )
                     except (KeyError, IndexError, TypeError, ValueError) as exc:
                         raise LLMUnavailable("LLM returned an unexpected response") from exc
 
             if attempt < attempts - 1 and self.backoff_base > 0:
                 time.sleep(self.backoff_base * (2**attempt))
 
+        if last_error == "empty content":
+            raise LLMEmptyContent(attempts, last_error)
         raise LLMUnavailable(f"LLM unavailable after {attempts} attempts: {last_error}")
 
 
@@ -249,8 +285,8 @@ class LocalLLM(_HTTPLLM):
             return super()._extract(response)
 
         content = data["message"]["content"]
-        if not isinstance(content, str) or not content:
-            raise ValueError("empty LLM content")
+        if not isinstance(content, str) or not content.strip():
+            raise _EmptyContent("empty LLM content")
         return content
 
 
@@ -281,6 +317,8 @@ class OpenRouterLLM(_HTTPLLM):
         site_url: str = "",
         app_name: str = "",
         provider_only: str = "",
+        data_collection: str = "deny",
+        zdr: bool | None = None,
         client: httpx.Client | None = None,
     ) -> None:
         if not api_key:
@@ -290,10 +328,22 @@ class OpenRouterLLM(_HTTPLLM):
             )
         self.site_url = site_url
         self.app_name = app_name
+        self.data_collection = data_collection
+        self.zdr = zdr
         self.provider_only = [item.strip() for item in provider_only.split(",") if item.strip()]
-        extra: dict[str, Any] = {}
+        # D6: the question text has to leave with the privacy preference attached,
+        # and the preference has to coexist with the pin instead of replacing it.
+        # One "provider" key, filled in parts: only/allow_fallbacks when pinned,
+        # data_collection always configured (default deny), zdr only when explicit.
+        provider: dict[str, Any] = {}
         if self.provider_only:
-            extra["provider"] = {"only": self.provider_only, "allow_fallbacks": False}
+            provider["only"] = self.provider_only
+            provider["allow_fallbacks"] = False
+        if data_collection:
+            provider["data_collection"] = data_collection
+        if zdr is not None:
+            provider["zdr"] = bool(zdr)
+        extra: dict[str, Any] = {"provider": provider} if provider else {}
         super().__init__(
             base_url=base_url,
             api_key=api_key,
@@ -319,6 +369,21 @@ class OpenRouterLLM(_HTTPLLM):
             headers["X-Title"] = self.app_name
         return headers
 
+    def _client_error_message(self, status_code: int) -> str:
+        if status_code == 404:
+            # The measured 404 is "No endpoints found matching your data policy":
+            # either the ZDR flag has no provider behind it or the pin names one
+            # that does not serve this model.  Name both so the operator does not
+            # debug the prompt instead of the policy.
+            return (
+                "LLM request failed with status 404: no endpoint matched the request. "
+                "The two probable causes are OPENROUTER_ZDR (the free endpoint has no "
+                "zero-data-retention provider, so zdr=true answers 404) and "
+                "OPENROUTER_PROVIDER_ONLY (the pinned provider does not serve this "
+                "model). Remove the one you do not need from .env and retry."
+            )
+        return super()._client_error_message(status_code)
+
 
 def _min_interval(settings: object) -> float:
     return float(getattr(settings, "llm_min_interval_seconds", 0.0) or 0.0)
@@ -343,6 +408,7 @@ def get_llm(settings: object, *, model: str | None = None) -> LLMClient:
             or getattr(settings, "llm_model", "")
             or "openai/gpt-4o-mini"
         )
+        zdr = getattr(settings, "openrouter_zdr", None)
         return OpenRouterLLM(
             base_url=str(
                 getattr(settings, "openrouter_base_url", "") or "https://openrouter.ai/api/v1"
@@ -354,6 +420,10 @@ def get_llm(settings: object, *, model: str | None = None) -> LLMClient:
             site_url=str(getattr(settings, "openrouter_site_url", "") or ""),
             app_name=str(getattr(settings, "openrouter_app_name", "") or ""),
             provider_only=str(getattr(settings, "openrouter_provider_only", "") or ""),
+            data_collection=str(
+                getattr(settings, "openrouter_data_collection", "deny") or "deny"
+            ),
+            zdr=None if zdr is None else bool(zdr),
             min_interval=_min_interval(settings),
         )
 

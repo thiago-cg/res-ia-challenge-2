@@ -158,8 +158,17 @@ class Settings(BaseSettings):
     openrouter_batch_size: int = Field(default=32, gt=0)
     openrouter_timeout: float = Field(default=60.0, gt=0)
     openrouter_max_retries: int = Field(default=2, ge=0)
+    #: Sent as provider.data_collection on every chat and embedding request.
+    #: Deny is the default because the chat text is the victim's own question.
     openrouter_data_collection: Literal["deny", "allow"] = "deny"
-    openrouter_zdr: bool = True
+
+    #: Default True is deliberate: the question either leaves with zero retention
+    #: declared or the call fails loudly (a provider without a ZDR endpoint answers
+    #: 404, which OpenRouter free endpoints do).  Failing open would leak the
+    #: question with no control and no warning, which is what D6 forbids.
+    #: False is the explicit opt-out for free/throwaway endpoints; None means
+    #: "do not send the key at all" and is only reachable programmatically.
+    openrouter_zdr: bool | None = True
     openrouter_site_url: str = ""
     openrouter_app_name: str = ""
     openrouter_query_instruction: str = ""

@@ -285,6 +285,46 @@ Só usar se:
 
 Caso contrário, embedder e LLM rodam localmente.
 
+### Controles técnicos enviados ao provedor (D6)
+
+O cliente de chat (`src/generate/llm.py`) anexa a preferência de privacidade ao corpo da
+requisição, na chave `provider`, do mesmo jeito que o encoder de embeddings
+(`src/index/embed.py`) já fazia. A regra é:
+
+- `data_collection` é **sempre** enviado, com default `deny`
+  (`OPENROUTER_DATA_COLLECTION`). Ele é fundido com `provider.only`/`allow_fallbacks` quando
+  há provedor fixado: o pin não apaga a preferência e a preferência não apaga o pin.
+- `zdr` segue a mesma regra nos dois clientes, com default **`true`** (`OPENROUTER_ZDR`):
+  ou a pergunta sai com retenção zero declarada, ou a chamada falha com erro tipado. `false` é
+  o **opt-out explícito** para endpoint gratuito/descartável; `None` (só programático) faz o
+  cliente não enviar o campo. O default não é conveniência: com `false` implícito a pergunta
+  sairia sem controle e sem aviso, que é exatamente o que D6 proíbe.
+- 4xx que não seja 429 continua falha dura, **sem retry** — retentar política de provedor só
+  gasta cota. O 404 de política do provedor cita `OPENROUTER_ZDR` e
+  `OPENROUTER_PROVIDER_ONLY` na mensagem do `LLMUnavailable`.
+
+Sondagem medida em 2026-11-27 contra o modelo `openrouter/free`, com o mesmo prompt:
+
+| corpo enviado | resposta do OpenRouter |
+| --- | --- |
+| nenhum `provider` | 200 |
+| `provider.data_collection=deny` | 200 |
+| `provider.zdr=true` (com ou sem `deny`) | **404** — "No endpoints found matching your data policy" |
+
+Ou seja: endpoint gratuito **não suporta ZDR**. Com `OPENROUTER_ZDR=true` (o default) e um
+modelo free a chamada falha com 404, e é isso que o erro tipado precisa dizer — não adianta o
+operador depurar o prompt quando o problema é a política do provedor. Rodar a avaliação com
+`openrouter/free` exige, portanto, `OPENROUTER_ZDR=false` **explícito** no ambiente; o
+`.env` do responsável tem `true`, e a rodada E3.4 registra a condição no meta.
+
+**Flag não é contrato.** Enviar `data_collection=deny` e `zdr=true` é o máximo que o código
+garante; a promessa D6 de retenção zero depende de contrato com o provedor, não deste campo,
+e o provedor pode simplesmente não ter endpoint compatível (o 404 acima é a prova). O contrato
+segue pendente de decisão do responsável: as opções (a) ligar os flags e exigir provedor com
+ZDR, (b) manter como está e corrigir a redação da promessa e (c) ligar só
+`data_collection=deny`, reservando ZDR ao caminho pago, estão registradas em
+`.diag/estado-atual.md`.
+
 ### Logs
 
 - Preferir `session_id` e `request_id` a texto.
