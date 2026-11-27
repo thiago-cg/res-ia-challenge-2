@@ -105,6 +105,8 @@ class Evidence:
     abstain_reason: str | None = None
     explicit: bool = False
     retrieved_ids: tuple[str, ...] = ()
+    #: Listas por fonte medidas na recuperação; None quando a coleta está desligada.
+    pools: Mapping[str, tuple[str, ...]] | None = None
 
 
 class ChatPipeline(Protocol):
@@ -416,27 +418,71 @@ class LegalRAGPipeline:
         return self._data_atualizacao_base
 
     def answer(self, message: str, facts: QueryFacts | None = None) -> PipelineResult:
-        if classify_risk(message).immediate:
-            return self._result(emergency_answer(), emergencia=True)
+        result, _ = self._answer_with_pools(message, facts, coletar_pools=False)
+        return result
 
-        evidence = self.retrieve(message, facts)
+    def answer_traced(self, message: str, facts: QueryFacts | None = None) -> TracedResult:
+        """Same as ``answer``, plus the per-source retrieval pool as evidence.
+
+        Collection is opt-in per call and this is the only entry point that turns
+        it on, so a plain ``answer`` pays nothing for evidence it never shows.
+        The trace is a mapping (the evaluation contract) and carries
+        ``retrieval.pool`` only when the pool was actually measured; otherwise the
+        field is absent and the adapter keeps naming it as unavailable, instead of
+        turning "not measured" into "measured" by omission.
+        """
+
+        result, pools = self._answer_with_pools(message, facts, coletar_pools=True)
+        trace: dict[str, Any] = {}
+        if pools is not None:
+            trace["retrieval"] = {"pool": {fonte: list(ids) for fonte, ids in pools.items()}}
+        return TracedResult(result, cast(Any, trace))
+
+    def _answer_with_pools(
+        self,
+        message: str,
+        facts: QueryFacts | None,
+        *,
+        coletar_pools: bool,
+    ) -> tuple[PipelineResult, Mapping[str, tuple[str, ...]] | None]:
+        """One retrieval pass shared by ``answer`` and ``answer_traced``."""
+
+        if classify_risk(message).immediate:
+            return self._result(emergency_answer(), emergencia=True), None
+
+        evidence = self.retrieve(message, facts, coletar_pools=coletar_pools)
         if evidence.abstain_reason is not None:
-            return self._abstain(evidence.abstain_reason, retrieved_ids=evidence.retrieved_ids)
-        return self._generate(
-            message,
-            evidence.facts or default_facts(),
-            evidence.subquestions,
-            list(evidence.devices),
+            return (
+                self._abstain(evidence.abstain_reason, retrieved_ids=evidence.retrieved_ids),
+                evidence.pools,
+            )
+        return (
+            self._generate(
+                message,
+                evidence.facts or default_facts(),
+                evidence.subquestions,
+                list(evidence.devices),
+            ),
+            evidence.pools,
         )
 
-    def retrieve(self, message: str, facts: QueryFacts | None = None) -> Evidence:
+    def retrieve(
+        self,
+        message: str,
+        facts: QueryFacts | None = None,
+        *,
+        coletar_pools: bool = False,
+    ) -> Evidence:
         """Find the legal devices that ground an answer (no generation).
 
         Shared by ``answer`` and by the retrieval agent, so both follow exactly the
-        same steps (the service ``recuperar`` owns them).
+        same steps (the service ``recuperar`` owns them).  ``coletar_pools`` only
+        asks for the per-source lists as evidence; nothing retrieved changes.
         """
 
-        recuperacao = recuperar(message, facts, self.deps_recuperacao())
+        recuperacao = recuperar(
+            message, facts, self.deps_recuperacao(coletar_pools=coletar_pools)
+        )
         return Evidence(
             devices=tuple(recuperacao.devices),
             facts=recuperacao.facts,
@@ -444,6 +490,7 @@ class LegalRAGPipeline:
             abstain_reason=recuperacao.abstencao,
             explicit=recuperacao.explicita,
             retrieved_ids=tuple(recuperacao.retrieved_ids),
+            pools=recuperacao.pools,
         )
 
     def expand_devices(self, devices: Sequence[RetrievedDevice]) -> list[RetrievedDevice]:
@@ -451,7 +498,7 @@ class LegalRAGPipeline:
 
         return expandir_dispositivos(devices, self.deps_recuperacao())
 
-    def deps_recuperacao(self) -> DepsRecuperacao:
+    def deps_recuperacao(self, *, coletar_pools: bool = False) -> DepsRecuperacao:
         """Dependências do serviço de recuperação, montadas a partir do estado do pipeline."""
 
         return DepsRecuperacao(
@@ -465,6 +512,7 @@ class LegalRAGPipeline:
             catalog=self.catalog,
             rewrite=self._rewrite_query,
             rerank_encoder=as_rerank_encoder(self.encoder),
+            coletar_pools=coletar_pools,
         )
 
     @property
@@ -703,7 +751,12 @@ class LazyChatPipeline:
         return pipeline.answer(message, facts)
 
     def answer_traced(self, message: str, facts: QueryFacts | None = None) -> TracedResult:
-        """Same as ``answer`` but also returns the multi-agent trail when available."""
+        """Same as ``answer`` but also returns the execution evidence when available.
+
+        The trace is the multi-agent trail for ``MultiAgentPipeline`` and the
+        retrieval-pool mapping for the single-agent ``LegalRAGPipeline``; a
+        legacy pipeline exposing neither keeps an empty trail.
+        """
 
         if classify_risk(message).immediate:
             trace = Trace()
@@ -831,6 +884,13 @@ def build_eval_pipeline() -> Callable[[Mapping[str, Any]], Any]:
         ) from exc
     _probe_eval_encoder(settings, getattr(pipeline, "encoder", None))
     return make_eval_pipeline(pipeline)
+
+
+def _trail_of(trace: Any) -> list[dict[str, Any]]:
+    """Agent trail for the HTTP response; a pool-only trace has no steps to show."""
+
+    to_list = getattr(trace, "to_list", None)
+    return to_list() if callable(to_list) else []
 
 
 def _emergency_trace(message: str) -> list[dict[str, Any]]:
@@ -975,7 +1035,7 @@ def create_app(
             if payload.trace and callable(traced):
                 outcome = traced(payload.message, payload.query_facts())
                 result = outcome.result
-                trail = outcome.trace.to_list()
+                trail = _trail_of(outcome.trace)
             else:
                 result = http_request.app.state.pipeline.answer(
                     payload.message,

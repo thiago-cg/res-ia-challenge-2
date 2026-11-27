@@ -30,6 +30,8 @@ from src.eval.records import Trace as RecordTrace
 from src.eval.run import PipelineResult as EvalPipelineResult
 from src.eval.run import load_questions, run_eval
 from src.generate.prompt import PROMPT_VERSION
+from tests.unit.test_api import FakeRepo as ApiFakeRepo
+from tests.unit.test_api import llm_json, make_row
 
 
 def _citation(device_id: str = "lmp/art1") -> Citation:
@@ -183,6 +185,12 @@ def _production_like(result: Any) -> Any:
     pipeline = LegalRAGPipeline(repo=object(), settings=Settings(_env_file=None))
     pipeline._llm = SimpleNamespace(model_name=MODEL_NAME)
     pipeline.answer = _fixed_answer(result)  # type: ignore[method-assign]
+    # E3.3: desde o DEP-2b o pipeline single-agent real expoe answer_traced, e o
+    # adaptador o prefere.  Este fixture cobre o contrato LEGADO (so answer());
+    # desligar answer_traced aqui evita o I/O real e mantem o teste provando o
+    # mesmo: um pipeline sem pool no trace chega ao adaptador com origem
+    # "adaptador" e o motivo nomeado.
+    pipeline.answer_traced = None  # type: ignore[method-assign]
     return pipeline
 
 
@@ -1121,4 +1129,260 @@ def test_answer_traced_preserva_o_resultado_de_answer() -> None:
         "claims_supported",
     ):
         assert getattr(traced, field) == getattr(plain, field), field
+
+
+# ---------------------------------------------------------------------------
+# E3.3 (DEP-2b) -- pool por fonte no trace do caminho de producao.
+#
+# O caminho exercitado aqui e o de producao: LegalRAGPipeline.answer_traced ->
+# make_eval_pipeline -> run_eval -> diagnostico.  O pool tem de sair do proprio
+# hybrid_search (dense/fts/fused), nao de data/eval/_pools_150.json: o replay
+# usa pool_profile e chaves "dense_<variante>", que nao aparecem aqui.
+# ---------------------------------------------------------------------------
+
+E33_WORK = Path(__file__).resolve().parents[2] / ".agwork" / "e3.3"
+E33_QUESTIONS = 12
+
+
+def e33_file(name: str) -> Path:
+    """Caminho por caso em .agwork/e3.3, apagando copias velhas."""
+
+    path = E33_WORK / "producao"
+    path.mkdir(parents=True, exist_ok=True)
+    target = path / name
+    for stale in (target, target.with_suffix(".json")):
+        stale.unlink(missing_ok=True)
+    return target
+
+
+def _e33_question_file(name: str, questions: Sequence[Mapping[str, Any]]) -> Path:
+    path = e33_file(name)
+    lines = [
+        json.dumps(dict(question), ensure_ascii=False, allow_nan=False) for question in questions
+    ]
+    path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def _production_settings() -> Settings:
+    return Settings(
+        _env_file=None,
+        retrieval_path="fallback",
+        query_expansion=False,
+        max_devices=10,
+        max_devices_per_article=3,
+        hybrid_lexical_weight=0.2,
+    )
+
+
+def _hit(device_id: str) -> dict[str, Any]:
+    return {"device_id": device_id, "norm_version_id": 1, "score": 1.0}
+
+
+class ProductionDenseSpy:
+    """Dense falso: 10 distratores da pergunta e o ouro na 11a posicao."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, date | None]] = []
+
+    def search(
+        self, query: str, limit: int, data_fato: date | None = None
+    ) -> list[dict[str, Any]]:
+        self.calls.append((query, limit, data_fato))
+        index = _index_of(query)
+        return [_hit(device_id) for device_id in [*_distractors(index), _gold(index)]]
+
+
+class ProductionFtsSpy:
+    """FTS falso: os mesmos distratores na ordem inversa; o ouro nunca aparece."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, date | None]] = []
+
+    def search(
+        self, query: str, limit: int, data_fato: date | None = None
+    ) -> list[dict[str, Any]]:
+        self.calls.append((query, limit, data_fato))
+        return [_hit(device_id) for device_id in reversed(_distractors(_index_of(query)))]
+
+
+class ProductionPoolLLM:
+    """LLM fake: cita o primeiro distrator da pergunta, sem rede."""
+
+    model_name = "fake"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def complete(self, system: str, user: str, *, timeout: float = 30.0) -> str:
+        self.calls += 1
+        index = _index_of(user)
+        return llm_json([_distractors(index)[0]])
+
+
+def production_pool_pipeline(
+    count: int = E33_QUESTIONS,
+) -> tuple[LegalRAGPipeline, ProductionDenseSpy, ProductionFtsSpy, Any]:
+    """Pipeline single-agent real com Postgres/encoder/LLM fakes (sem rede)."""
+
+    repo = ApiFakeRepo(
+        [
+            make_row(device_id=device_id, version=1)
+            for index in range(count)
+            for device_id in [*_distractors(index), _gold(index)]
+        ]
+    )
+    dense = ProductionDenseSpy()
+    fts = ProductionFtsSpy()
+    pipeline = LegalRAGPipeline(
+        repo=repo,
+        settings=_production_settings(),
+        llm=ProductionPoolLLM(),
+        dense=dense,
+        fts=fts,
+    )
+    return pipeline, dense, fts, repo
+
+
+def _e33_question(index: int = 0) -> str:
+    return f"Pergunta q{index:03d}: qual o prazo da medida protetiva?"
+
+
+def test_answer_traced_do_single_agent_emite_pool_das_fontes() -> None:
+    """A4: o pool sai do hybrid_search na ordem da fusao e nao muda o resultado."""
+
+    pipeline, dense, fts, _ = production_pool_pipeline(count=1)
+    pergunta = _e33_question()
+    facts = facts_from_question({"pergunta": pergunta})
+
+    outcome = pipeline.answer_traced(pergunta, facts)
+
+    assert isinstance(outcome.trace, Mapping)
+    pool = outcome.trace["retrieval"]["pool"]
+    assert list(pool) == ["dense", "fts", "fused"]
+    assert pool["dense"] == [*_distractors(0), _gold(0)]
+    assert pool["fts"] == list(reversed(_distractors(0)))
+    assert pool["fused"][-1] == _gold(0)
+    assert set(pool["fused"]) == {*_distractors(0), _gold(0)}
+    assert len(dense.calls) == 1
+    assert len(fts.calls) == 1
+    # O ouro esta no pool e fora do top-10: e o caso que separa selecao de indexacao.
+    assert _gold(0) not in outcome.result.retrieved_ids
+    assert set(outcome.result.retrieved_ids) == set(_distractors(0))
+
+    # R1: o trace e evidencia; answer e answer_traced entregam o mesmo avaliado.
+    plain = pipeline.answer(pergunta, facts)
+    assert plain.retrieved_ids == outcome.result.retrieved_ids
+    assert plain.answer.model_dump() == outcome.result.answer.model_dump()
+
+    # Coleta ligada so no caminho com trace.
+    assert pipeline.deps_recuperacao().coletar_pools is False
+    assert pipeline.deps_recuperacao(coletar_pools=True).coletar_pools is True
+
+
+def test_adaptador_transporta_o_pool_do_single_agent_sem_reinterpretar() -> None:
+    """A5: answer_traced -> adaptador -> Trace v1 preserva o pool palavra por palavra."""
+
+    pipeline, _, _, _ = production_pool_pipeline(count=1)
+
+    trace = make_eval_pipeline(pipeline)({"id": "q000", "pergunta": _e33_question()}).trace
+
+    assert isinstance(trace, Mapping)
+    assert trace["trace_origem"] == "answer_traced"
+    assert trace["controle"] == "medido"
+    assert trace["retrieval"]["pool"]["dense"] == [*_distractors(0), _gold(0)]
+    assert trace["retrieval"]["pool"]["fts"] == list(reversed(_distractors(0)))
+    assert "retrieval.pool" not in trace.get("nao_disponivel", {})
+    validated = RecordTrace.model_validate(trace)
+    assert validated.retrieval is not None
+    assert validated.retrieval.pool == trace["retrieval"]["pool"]
+
+
+def test_run_eval_com_o_pool_da_producao_conclui_p1_selecao_alta() -> None:
+    """A6 / F8: ponta a ponta producao -> sidecar -> P1 selecao/alta (nao replay)."""
+
+    questions_file = _e33_question_file("perguntas.jsonl", _pool_questions(E33_QUESTIONS))
+    jsonl = e33_file("producao.jsonl")
+    pipeline, dense, fts, _ = production_pool_pipeline()
+
+    run_eval(
+        load_questions(questions_file),
+        pipeline=make_eval_pipeline(pipeline),
+        out_path=None,
+        jsonl_path=jsonl,
+        run_id="e33-producao",
+    )
+
+    assert len(dense.calls) == E33_QUESTIONS
+    assert len(fts.calls) == E33_QUESTIONS
+    records = read_records(jsonl)
+    assert len(records) == E33_QUESTIONS
+
+    first = records[0]
+    assert first.trace is not None
+    assert first.trace.retrieval is not None
+    pool = first.trace.retrieval.pool
+    assert pool is not None
+    assert list(pool) == ["dense", "fts", "fused"]
+    assert pool["dense"] == [*_distractors(0), _gold(0)]
+    assert pool["fts"] == list(reversed(_distractors(0)))
+    assert _gold(0) not in first.retrieved
+    # Contraprova do "nao e replay": o replay grava pool_profile e chaves
+    # dense_<variante>; aqui a chave e dense e a origem e answer_traced.
+    extra = first.trace.model_extra or {}
+    assert extra.get("pool_profile") is None
+    assert extra.get("trace_origem") == "answer_traced"
+
+    payload = _diagnose(jsonl)
+    p1 = _conclusion(payload, "P1")
+    assert p1["variante"] == "selecao"
+    assert p1["confianca"] == "alta"
+    assert payload["funil"]["pool_recall_at_50"]["melhor_fonte"] == 1.0
+    assert "trace.retrieval.pool" not in _nao_medido_fields(payload)
+
+
+def test_answer_traced_sem_pool_medido_mantem_o_motivo_nomeado() -> None:
+    """A7: sem medicao o campo continua ausente E nomeado (nao vira medido por omissao)."""
+
+    pipeline = LegalRAGPipeline(
+        repo=object(),
+        settings=Settings(_env_file=None, retrieval_path="fallback"),
+    )
+    pergunta = _e33_question()
+
+    outcome = pipeline.answer_traced(pergunta, facts_from_question({"pergunta": pergunta}))
+
+    assert outcome.trace == {}
+    assert outcome.result.answer.abstencao is True
+
+    trace = make_eval_pipeline(pipeline)({"id": "q000", "pergunta": pergunta}).trace
+    assert isinstance(trace, Mapping)
+    assert trace["retrieval"] is None
+    assert "retrieval.pool" in trace["nao_disponivel"]
+    validated = RecordTrace.model_validate(trace)
+    assert validated.retrieval is None
+
+
+def test_answer_nao_liga_a_coleta_e_answer_traced_liga(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A8: o coletor so e passado quando o trace e pedido (answer nao paga a coleta)."""
+
+    from src.services import retrieval as servico
+
+    vistos: list[Any] = []
+    original = servico.hybrid_search
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        vistos.append(kwargs.get("coleta"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(servico, "hybrid_search", spy)
+    pipeline, _, _, _ = production_pool_pipeline(count=1)
+    pergunta = _e33_question()
+
+    pipeline.answer(pergunta)
+    pipeline.answer_traced(pergunta)
+
+    assert vistos[0] is None
+    assert vistos[1] is not None
+
 

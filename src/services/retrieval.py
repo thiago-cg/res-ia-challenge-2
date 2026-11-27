@@ -11,7 +11,7 @@ segurança e continua fora, no chamador, antes de qualquer I/O (INV09).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -57,6 +57,8 @@ class DepsRecuperacao:
     catalog: CitationCatalog | None = None
     rewrite: Callable[[str], str] | None = None
     rerank_encoder: MultiVectorEncoder | None = None
+    #: Liga a coleta opcional das listas por fonte (evidência, nunca insumo).
+    coletar_pools: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,26 @@ class Recuperacao:
     retrieved_ids: tuple[str, ...] = ()
     abstencao: str | None = None
     explicita: bool = False
+    #: Listas por fonte na ordem em que a fusão as usou; None quando a coleta
+    #: está desligada (ou quando nenhuma fonte chegou a ser consultada).
+    pools: Mapping[str, tuple[str, ...]] | None = None
+
+
+class _ColetorPools:
+    """Acumula os ids por fonte, na ordem em que a fusão os entrega."""
+
+    def __init__(self) -> None:
+        self._por_fonte: dict[str, list[str]] = {}
+
+    def __call__(self, fonte: str, ids: Sequence[str]) -> None:
+        self._por_fonte.setdefault(fonte, []).extend(ids)
+
+    def congelar(self) -> Mapping[str, tuple[str, ...]] | None:
+        """Mapping imutável, ou None quando nenhuma fonte foi reportada."""
+
+        if not self._por_fonte:
+            return None
+        return {fonte: tuple(ids) for fonte, ids in self._por_fonte.items()}
 
 
 def recuperar(
@@ -122,6 +144,7 @@ def recuperar(
         ),
     )
 
+    coletor = _ColetorPools() if deps.coletar_pools else None
     try:
         candidates = hybrid_search(
             plan,
@@ -131,12 +154,15 @@ def recuperar(
             path=deps.settings.retrieval_path,
             data_fato=plan.fatos.data_fato,
             lexical_weight=deps.settings.hybrid_lexical_weight,
+            coleta=coletor,
         )
     except Exception:
+        # Coleta parcial não vira evidência: sem fusão concluída não há pool.
         return _abstain_rec(plan, "falha_na_recuperacao")
 
+    pools = coletor.congelar() if coletor is not None else None
     if not candidates:
-        return _abstain_rec(plan, "nenhum_dispositivo_recuperado")
+        return _abstain_rec(plan, "nenhum_dispositivo_recuperado", pools)
 
     # Reranker lê o texto legal, então o pool é hidratado antes da ordenação.
     hydrated_pool = False
@@ -156,14 +182,14 @@ def recuperar(
             : deps.settings.max_devices
         ]
     except Exception:
-        return _abstain_rec(plan, "erro_recuperacao")
+        return _abstain_rec(plan, "erro_recuperacao", pools)
 
     try:
         hydrated = selected if hydrated_pool else hydrate(selected, repo=deps.repo).devices
     except Exception:
-        return _abstain_rec(plan, "erro_recuperacao")
+        return _abstain_rec(plan, "erro_recuperacao", pools)
     if not hydrated:
-        return _abstain_rec(plan, "contexto_incompleto")
+        return _abstain_rec(plan, "contexto_incompleto", pools)
 
     expanded = expand_devices(hydrated, deps)
     return Recuperacao(
@@ -171,12 +197,17 @@ def recuperar(
         tuple(plan.subperguntas),
         devices=tuple(expanded),
         retrieved_ids=tuple(item.device_id for item in expanded),
+        pools=pools,
     )
 
 
 # --------------------------------------------------------------------------- helpers movidos
-def _abstain_rec(plan: QueryPlan, motivo: str) -> Recuperacao:
-    return Recuperacao(plan.fatos, tuple(plan.subperguntas), abstencao=motivo)
+def _abstain_rec(
+    plan: QueryPlan,
+    motivo: str,
+    pools: Mapping[str, tuple[str, ...]] | None = None,
+) -> Recuperacao:
+    return Recuperacao(plan.fatos, tuple(plan.subperguntas), abstencao=motivo, pools=pools)
 
 
 def with_extracted_data_fato(message: str, facts: QueryFacts | None) -> QueryFacts | None:

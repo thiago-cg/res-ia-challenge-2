@@ -10,7 +10,7 @@ norm_version_id)`` so different versions of the same device are never merged.
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from datetime import date
 from typing import Any, Protocol
 
@@ -29,6 +29,11 @@ TARGET_BM25_LIMIT = 100
 DEFAULT_MAX_CANDIDATES = 150
 
 PairKey = tuple[str, int]
+
+#: Receives one ranked list per source, in the order the fusion uses it.
+#: "dense" and "fts" are the per-subquestion top 50; "fused" is the RRF
+#: order.  Only device ids travel: never scores, norm versions or text.
+PoolCollector = Callable[[str, Sequence[str]], None]
 
 
 class DenseSearcher(Protocol):
@@ -84,11 +89,21 @@ def hybrid_search(
     data_fato: date | None = None,
     max_candidates: int = DEFAULT_MAX_CANDIDATES,
     lexical_weight: float = DEFAULT_LEXICAL_WEIGHT,
+    coleta: PoolCollector | None = None,
 ) -> list[RetrievedDevice]:
     """Search every subquestion and return at most ``max_candidates`` devices.
 
     An empty result is a normal outcome (the caller abstains); no exception is
     raised for "nothing found".
+
+    ``coleta`` is optional and receives, once per subquestion in plan order,
+    ``(source, ids)`` for every list the fusion uses: ``dense`` and ``fts``
+    (top 50 after the defensive truncation) and ``fused`` (the RRF order).
+    It is evidence, never input: the return value, its order and the later
+    per-article cap and rerank are identical with or without a collector.
+    Deliberately not collected: the final truncated list, scores, norm
+    versions and text.  The target path has no dense/fts legs and does not
+    fuse, so it reports nothing at all.
     """
 
     if max_candidates <= 0:
@@ -98,7 +113,9 @@ def hybrid_search(
     if path == "target":
         best = _target_candidates(subquestions, qdrant, data_fato)
     elif path == "fallback":
-        best = _fallback_candidates(subquestions, dense, fts, data_fato, lexical_weight)
+        best = _fallback_candidates(
+            subquestions, dense, fts, data_fato, lexical_weight, coleta
+        )
     else:
         raise ValueError(f"unknown retrieval path: {path!r}")
 
@@ -112,6 +129,7 @@ def _fallback_candidates(
     fts: FtsSearcher | None,
     data_fato: date | None,
     lexical_weight: float = DEFAULT_LEXICAL_WEIGHT,
+    coleta: PoolCollector | None = None,
 ) -> dict[PairKey, RetrievedDevice]:
     if dense is None or fts is None:
         raise ValueError("fallback requires both dense and fts searchers")
@@ -130,6 +148,10 @@ def _fallback_candidates(
             k=DEFAULT_RRF_K,
             weights=[1.0, lexical_weight],
         )
+        if coleta is not None:
+            coleta("dense", [item.device_id for item in dense_hits])
+            coleta("fts", [item.device_id for item in fts_hits])
+            coleta("fused", [key[0] for key, _ in fused])
 
         for key, score in fused:
             source_item = by_key[key]
