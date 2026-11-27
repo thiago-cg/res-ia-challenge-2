@@ -622,6 +622,46 @@ def test_g3_11_alias_threshold_does_not_duplicate_the_failure() -> None:
     assert [f for f in report.threshold_failures if f.startswith("citation_coverage=")] == []
 
 
+# --------------------------------------------------- gate de citacao (G3.1)
+
+
+def test_g3_17_gold_citation_share_below_080_still_fails() -> None:
+    """G3.1 — GUARDA: o gate de citação continua sendo gold_citation_share.
+
+    citation_precision=1,0 (toda citação é ouro e está no contexto) e a rodada
+    ainda reprova porque a cobertura do gabarito é 0,79.  Este teste passa no
+    HEAD antigo e no novo: separar o diagnóstico não rebaixa o gate de cobertura.
+    """
+
+    path = case_file("g3-17", "last_run.json")
+    qs: list[dict[str, Any]] = []
+    respostas: dict[str, PipelineResult] = {}
+    for index in range(10):
+        gold = [f"lmp/art{700 + index * 20 + step}" for step in range(10)]
+        citacoes = gold[:8] if index < 9 else gold[:7]
+        item = pergunta(f"g3-gcs-{index:02d}", gold=gold)
+        qs.append(item)
+        respostas[item["id"]] = PipelineResult(
+            retrieved_ids=gold,
+            answer="resposta completa",
+            latency_ms=100.0,
+            citations=citacoes,
+            claims_supported=[True],
+        )
+    for item in nao_respondiveis():
+        qs.append(item)
+        respostas[item["id"]] = resposta_nao_respondivel(item)
+
+    report = run_eval(qs, pipeline=pipeline_de(respostas), out_path=path)
+
+    assert report.gold_citation_share == pytest.approx(0.79)
+    assert report.citation_precision == pytest.approx(1.0)
+    assert report.citation_groundedness == pytest.approx(1.0)
+    assert report.threshold_failures == ["gold_citation_share=0.7900 < 0.8000"]
+    assert report.passed is False
+    assert [f for f in report.threshold_failures if f.startswith("citation_precision=")] == []
+
+
 # ----------------------------------------------------------- registro (G3-12..G3-13)
 
 

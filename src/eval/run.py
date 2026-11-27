@@ -79,7 +79,7 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
     "recall_per_question": 0.70,
     "mrr_at_10": 0.60,
     "ndcg_at_10": 0.70,
-    "citation_precision": 0.95,  # intocado (G3.1 decide o resto)
+    "citation_precision": 0.95,  # diagnostico desde G3.1: mantido, nao e gate
     "gold_citation_share": 0.80,  # herda o 0.80 de citation_coverage
     "groundedness": 0.95,
     "citation_groundedness": 1.0,  # invariante, alcancavel por construcao
@@ -88,6 +88,17 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
     # Maximum, not minimum: latency above this value fails the threshold.
     "latency_p95_ms": 8000.0,
 }
+
+# G3.1: metricas que continuam calculadas e emitidas, mas nao reprovam a rodada.
+# citation_precision mede aderencia ao gabarito (citado dentro de recuperado e
+# ouro), nao lastro; seu teto medido e 0.900 no oraculo
+# (data/eval/benchmark_production.json, scenarios.gold) e 0.2704 no replay
+# (docs/reviews/etapa2-replay.md). O limiar 0.95 nunca foi ancorado no dataset:
+# como passed = not threshold_failures, ele reprovava ate uma rodada perfeita.
+# A chave e o valor ficam em DEFAULT_THRESHOLDS para os relatorios historicos
+# continuarem comparaveis; o gate de citacao e citation_groundedness (lastro
+# estrutural) + gold_citation_share (cobertura do gabarito).
+DIAGNOSTIC_ONLY_METRICS: frozenset[str] = frozenset({"citation_precision"})
 
 
 class EvalQuestion(BaseModel):
@@ -424,8 +435,24 @@ def _question_failed(question: EvalQuestion, result: PipelineResult) -> bool:
 
 
 def _threshold_failures(report: EvalReport) -> list[str]:
+    """List threshold violations, excusing the diagnostic-only metrics.
+
+    ``citation_precision`` is in ``DIAGNOSTIC_ONLY_METRICS``: it keeps being
+    computed, aggregated and emitted with the same name, value and formula, but
+    it no longer fails the run.  Its measured ceiling is 0.900 on the oracle
+    (``data/eval/benchmark_production.json``, ``scenarios.gold``) and 0.2704 on
+    the replay (``docs/reviews/etapa2-replay.md``), so the default 0.95 gate
+    failed every round by construction, including a perfect one.  The key stays
+    in ``DEFAULT_THRESHOLDS`` for historical comparability.
+
+    ``citation_coverage`` is excused separately because it is the legacy alias
+    of ``gold_citation_share``: evaluating both would duplicate one failure.
+    """
+
     failures: list[str] = []
     for name, limit in report.thresholds.items():
+        if name in DIAGNOSTIC_ONLY_METRICS:
+            continue
         if name == "citation_coverage":
             # Alias de gold_citation_share: manter a chave preserva relatorios
             # e chamadas antigas, mas avalia-la duplicaria a mesma falha.

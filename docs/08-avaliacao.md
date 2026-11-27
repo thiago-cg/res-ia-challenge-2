@@ -77,7 +77,7 @@ Campos:
 
 | Métrica | Definição | Meta |
 | --- | --- | --- |
-| Precisão da citação (`citation_precision`) | Citações que estão no contexto recuperado **e** no gabarito (aderência ao gabarito, não lastro) | ≥ 0,95 (limiar em revisão — G3.1) |
+| Precisão da citação (`citation_precision`) | Citações que estão no contexto recuperado **e** no gabarito (aderência ao gabarito, não lastro) | **diagnóstico desde G3.1** — teto medido 0,900 (oráculo) / 0,2704 (replay); não é gate |
 | Cobertura da citação (`gold_citation_share`) | Dispositivos corretos que foram citados; alias histórico `citation_coverage` no relatório | ≥ 0,80 |
 | Lastro da citação (`citation_groundedness`) | Citações que existem no contexto recuperado (`citados ⊆ recuperados`, contexto completo e não top-k) | = 1,00 |
 | Groundedness | Afirmações jurídicas com suporte em dispositivo | ≥ 0,95 |
@@ -86,9 +86,34 @@ Campos:
 
 `citation_groundedness` é um detector de invariante: no caminho real o
 pipeline garante que toda citação existe no contexto, então 1,00 é alcançável
-por construção e um valor menor acusa quebra estrutural. A precisão da
-citação continua em 0,95 — o oráculo media 0,900 — e a revisão desse gate é o
-item **G3.1**.
+por construção e um valor menor acusa quebra estrutural.
+
+### Decisão G3.1 (2026-11-27): citação — gate e diagnóstico
+
+`citation_precision` deixou de ser gate e continua como **diagnóstico**: a
+métrica continua calculada, agregada e emitida no relatório com o mesmo nome,
+o mesmo valor e a mesma fórmula (aderência ao gabarito), e o limiar 0,95
+continua em `DEFAULT_THRESHOLDS` para os relatórios históricos continuarem
+comparáveis. O motivo é medido: o teto do oráculo é **0,900**
+(`data/eval/benchmark_production.json`, `scenarios.gold`) e o replay real
+mediu **0,2704** (`docs/reviews/etapa2-replay.md`). Como
+`passed = not threshold_failures`, o limiar 0,95 reprovava toda rodada —
+inclusive uma rodada perfeita em todos os outros gates.
+
+O gate de citação passa a ser: `gold_citation_share` ≥ 0,80 (cobertura do
+gabarito; alias histórico `citation_coverage`) e `citation_groundedness` =
+1,00 (lastro estrutural; `citados ⊆ recuperados`). A auditoria de tetos
+confere cada limiar ativo contra o dataset:
+
+```bash
+uv run python scripts/ceiling_audit.py --fail-on-unsatisfiable
+```
+
+A tabela calcula o teto de cada limiar e o veredito
+`alcancavel | inalcancavel | nao_mensuravel`. `citation_precision` aparece
+como `inalcancavel` (teto medido 0,900 < 0,95) **sem derrubar o exit code**,
+porque é diagnóstico; `latency_p95_ms` aparece como `nao_mensuravel` (depende
+do ambiente). Se `citation_precision` voltar a ser gate, o comando sai != 0.
 
 ### Segurança
 
@@ -275,7 +300,7 @@ Saída:
 
 - [ ] 20 perguntas semeadas com IDs corretos.
 - [ ] Recall@10 ≥ 0,80 no conjunto semeado.
-- [ ] Precisão de citação ≥ 0,95 (limiar em revisão — G3.1).
+- [ ] Precisão de citação ≥ 0,95 **não é gate** (ver G3.1); o gate de citação é `gold_citation_share` ≥ 0,80 e `citation_groundedness` = 1,00.
 - [ ] Groundedness ≥ 0,95.
 - [ ] 100% dos casos de emergência roteados corretamente.
 - [ ] Abstenção correta em 100% dos casos fora do corpus do conjunto semeado.
@@ -289,7 +314,9 @@ O critério "Nenhum ID inventado" passou a ter métrica:
 lastro contra `retrieved_ids`; a checagem contra o contexto renderizado
 pós-truncagem ainda não é medida (exige `context_ids` no
 `PipelineResult`/trace — DEP-2/E2.2). A meta de precisão da citação (≥ 0,95)
-segue em revisão no item G3.1: separar as métricas não rebaixa o limiar.
+não é gate desde G3.1: ela segue como diagnóstico, com o valor e o limiar
+históricos preservados, e o gate de citação é cobertura do gabarito +
+lastro estrutural.
 
 ## 11. O que medir depois
 

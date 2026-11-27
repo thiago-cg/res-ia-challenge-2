@@ -31,7 +31,7 @@ artigo: avaliar só no nível do dispositivo exige mais do que o contrato promet
 | --- | --- | --- |
 | `gold_citation_share` | \|citados ∩ ouro\| / \|ouro\| | ≥ 0,80 |
 | `citation_groundedness` | \|citados ∩ recuperados\| / \|citados\| | = 1,00 |
-| `citation_precision` | \|citados ∩ (recuperados ∩ ouro)\| / \|citados\| | ≥ 0,95 |
+| `citation_precision` | \|citados ∩ (recuperados ∩ ouro)\| / \|citados\| | **diagnóstico** desde G3.1 — teto medido 0,900 (oráculo) / 0,2704 (replay); não é gate |
 
 `citation_groundedness` mede **lastro estrutural**: a citação existe no
 contexto recuperado (contra `retrieved_ids` completo, nunca o top-k). No
@@ -44,18 +44,47 @@ sinal de quebra estrutural, não de qualidade. Sem citação a métrica é 1,0
 `citation_coverage` continua no relatório como **alias exato** de
 `gold_citation_share` (mesma chave JSON, mesmo número): os relatórios de
 `data/eval/*.json` e os scripts de benchmark dependem do nome histórico.
-Nenhuma métrica antiga mudou de fórmula, de valor ou de limiar.
+Nenhuma métrica antiga mudou de fórmula ou de valor; `citation_precision`
+mudou só de papel (gate → diagnóstico) e mantém o limiar 0,95 no relatório
+como referência histórica.
 
-### Aviso sobre `citation_precision` (em revisão: G3.1)
+### Decisão G3.1 (2026-11-27): `citation_precision` é diagnóstico
 
 A implementação não mede "a citação tem lastro no contexto", mede "a citação
 é um dos dispositivos do gabarito". Uma resposta que cita um dispositivo
 recuperado, pertinente e correto, mas que não está na lista-ouro, conta como
 imprecisão. Com um gabarito de 16 dispositivos num corpus de 4.933, o teto
-prático dessa métrica é baixo: a rodada end-to-end mediu 0,242; o oráculo
-(gabarito injetado como contexto) mediu 0,900, ainda abaixo de 0,95. O
-limiar continua em 0,95 e a revisão do gate é o item **G3.1** — separar as
-métricas não rebaixa nem reinterpreta esta.
+prático dessa métrica é baixo: o replay end-to-end mediu **0,2704** e o oráculo
+(gabarito injetado como contexto) mediu **0,900**
+(`data/eval/benchmark_production.json`, `scenarios.gold`;
+`docs/reviews/etapa2-replay.md`), ambos abaixo do limiar 0,95.
+
+Por decisão do lead, a métrica deixou de ser gate e continua como diagnóstico:
+mesmo nome, mesmo valor, mesma fórmula, mesma agregação e a chave
+`citation_precision` (0,95) preservada em `DEFAULT_THRESHOLDS` para os
+relatórios históricos continuarem comparáveis. `_threshold_failures` a excusa
+por nome (`DIAGNOSTIC_ONLY_METRICS`). O gate de citação passa a ser
+`gold_citation_share` ≥ 0,80 (cobertura do gabarito) e
+`citation_groundedness` = 1,00 (lastro estrutural).
+
+O teto de `citation_precision` é **medido**, não aritmético: um gerador que
+citasse apenas dispositivos do ouro chegaria a 1,0, mas o melhor braço
+disponível (oráculo, com o gabarito injetado como contexto) mede 0,900. O
+veredito `inalcancavel` da auditoria se refere ao melhor braço medido, não a
+uma impossibilidade matemática.
+
+Auditoria de tetos (offline, lê `questions_150.jsonl` e, quando existe, o
+sidecar `e20-real-40.jsonl`):
+
+```bash
+uv run python scripts/ceiling_audit.py --fail-on-unsatisfiable
+```
+
+A tabela calcula o teto de cada limiar ativo e o veredito
+`alcancavel | inalcancavel | nao_mensuravel`. `citation_precision` aparece
+como `inalcancavel` (teto medido 0,900 < 0,95) **sem derrubar o exit code**,
+porque é diagnóstico; `latency_p95_ms` aparece como `nao_mensuravel` (depende
+do ambiente). Se `citation_precision` voltar a ser gate, o comando sai != 0.
 
 **Não medido nesta rodada:** `citation_groundedness` contra o **contexto
 renderizado** (pós-truncagem). O lastro é medido contra `retrieved_ids`, que é
@@ -107,8 +136,9 @@ Uma pergunta só passa se **todas** as condições valem:
 - nenhuma afirmação ficou sem suporte.
 
 Emergência passa se foi roteada; fora-do-corpus passa se absteve. O
-`passed` do relatório é a conjunção dos limiares agregados, e é mais fraco que
-a taxa de aprovação por pergunta — os dois aparecem nos relatórios.
+`passed` do relatório é a conjunção dos limiares agregados — exceto
+`citation_precision`, diagnóstico desde G3.1 — e é mais fraco que a taxa de
+aprovação por pergunta; os dois aparecem nos relatórios.
 
 ## O que estas métricas não medem
 
