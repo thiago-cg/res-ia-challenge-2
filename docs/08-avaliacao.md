@@ -97,8 +97,11 @@ continua em `DEFAULT_THRESHOLDS` para os relatórios históricos continuarem
 comparáveis. O motivo é medido: o teto do oráculo é **0,900**
 (`data/eval/benchmark_production.json`, `scenarios.gold`) e o replay real
 mediu **0,2704** (`docs/reviews/etapa2-replay.md`). Como
-`passed = not threshold_failures`, o limiar 0,95 reprovava toda rodada —
-inclusive uma rodada perfeita em todos os outros gates.
+`passed = not threshold_failures`, o limiar 0,95 reprovava **todas as rodadas
+medidas** — inclusive uma rodada com todos os outros gates perfeitos. Não é uma
+impossibilidade matemática: um gerador que citasse exclusivamente o gabarito
+chegaria a 1,00; é a constatação de que nenhum braço disponível chega perto, e de
+que o limite não foi ancorado no dataset.
 
 O gate de citação passa a ser: `gold_citation_share` ≥ 0,80 (cobertura do
 gabarito; alias histórico `citation_coverage`) e `citation_groundedness` =

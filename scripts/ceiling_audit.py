@@ -538,7 +538,17 @@ def render_text(audit: Audit) -> str:
             + ", ".join(unsatisfiable)
         )
     else:
-        lines.append("OK: nenhum gate com teto calculavel abaixo do limiar.")
+        # "OK" must not be read as "every gate was checked": a gate without a
+        # computable ceiling (latency, empty cohort) is unverified, not reachable.
+        pending = (
+            f" ({len(unmeasured)} gate(s) sem teto calculavel nao entram nesta "
+            "verificacao)"
+            if unmeasured
+            else ""
+        )
+        lines.append(
+            f"OK: nenhum gate com teto calculavel abaixo do limiar{pending}."
+        )
     if diagnostic_unsatisfiable:
         lines.append(
             "diagnostico fora do gate (nao muda o exit code): "

@@ -116,6 +116,21 @@ def test_default_audit_has_no_unsatisfiable_gate_and_latency_is_typed() -> None:
     assert latency.reason == "latencia_depende_do_ambiente"
 
 
+def test_text_says_when_a_gate_could_not_be_checked() -> None:
+    """O "OK" nao pode ser lido como "todo gate foi verificado".
+
+    A latencia p95 e um gate sem teto calculavel pelo dataset: a linha de OK tem
+    de dizer quantos gates ficaram de fora da verificacao, senao um dataset vazio
+    (9/10 nao mensuravel) imprime OK e parece aprovado.
+    """
+
+    texto = ceiling_audit.render_text(build(sidecar_path=SIDECAR))
+
+    assert "OK: nenhum gate com teto calculavel abaixo do limiar" in texto
+    assert "1 gate(s) sem teto calculavel nao entram nesta verificacao" in texto
+    assert "latency_p95_ms" in texto
+
+
 def test_missing_oracle_is_nao_mensuravel_with_a_typed_reason() -> None:
     audit = build(oracle_path=case_dir("oracle-missing") / "absent.json")
     row = audit.row("citation_precision")
