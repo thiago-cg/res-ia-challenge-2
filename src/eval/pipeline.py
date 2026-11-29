@@ -13,7 +13,7 @@ from src.generate.prompt import PROMPT_VERSION
 
 # --- motivos: strings estaveis que apontam o lugar no codigo que impede a medicao ---
 MOTIVO_POOL = (
-    "recuperacao nao expoe listas por fonte: Recuperacao (src/services/retrieval.py:62) "
+    "recuperacao nao expoe listas por fonte: Recuperacao (src/services/retrieval.py:66) "
     "devolve so os dispositivos escolhidos e hybrid_search funde dense+fts antes de "
     "devolver (_fallback_candidates, src/retrieve/hybrid.py:101,109-140)"
 )
@@ -22,14 +22,15 @@ MOTIVO_TRAIL_POOL = (
     "a recuperacao inteira cabe em um passo e nao ha contagem por fonte"
 )
 MOTIVO_CONTEXT = (
-    "context_ids e calculado dentro de _generate (src/api/main.py:497-504) no "
+    "context_ids e calculado dentro de _generate (src/api/main.py:605-612) no "
     "single-agent e em _write_and_verify (src/agents/orchestrator.py:98-105) no "
     "multiagente, e nao volta no PipelineResult; retrieved_ids e pre-enquadramento e "
     "pode ser truncado"
 )
 MOTIVO_LATENCIA = (
-    "nao ha cronometro por etapa no pipeline de producao; o adaptador mede so o total "
-    "em run (src/eval/pipeline.py:79)"
+    "o produtor do trace nao entregou nenhuma etapa medida: o cronometro por etapa existe "
+    "no caminho de producao (answer_traced, src/api/main.py) e um trace sem medicao nao "
+    "e evidencia de latencia"
 )
 
 # Campos tipados de records.Trace que o adaptador sempre emite (nulos quando ausentes)
@@ -215,7 +216,10 @@ def com_identidade(
     A identidade que o produtor entregou vence (o adaptador nao pode reivindicar
     um modelo que nao respondeu).  Todo campo tipado que fica nulo e nomeado em
     ``nao_disponivel`` com o motivo e o ``arquivo:linha`` que impede a medicao:
-    nada e estimado.
+    nada e estimado.  ``latency_ms`` e o unico tipado em que o produtor pode
+    entregar medicao parcial: basta uma etapa cronometrada para o motivo de nao
+    medido nao ser escrito (as etapas nulas do mapping continuam nulas, nunca
+    zero).
     """
 
     out = dict(trace)
@@ -248,11 +252,39 @@ def com_identidade(
         )
     if out.get("context") is None:
         motivos.setdefault("context", MOTIVO_CONTEXT)
-    if out.get("latency_ms") is None:
+    if not _latencia_medida(out.get("latency_ms")):
         motivos.setdefault("latency_ms", MOTIVO_LATENCIA)
     if motivos:
         out["nao_disponivel"] = motivos
     return out
+
+
+#: As seis etapas que `records.LatencyTrace` tipa.  Chave fora desta lista nao
+#: sobrevive a validacao do registro, entao nao pode suprimir o motivo de "nao
+#: medido" (achado A2 da avaliacao do E4.3).
+_LATENCY_KEYS = ("expand", "embed", "search", "fuse", "generate", "verify")
+
+
+def _latencia_medida(latency: Any) -> bool:
+    """True quando o produtor entregou ao menos uma etapa cronometrada.
+
+    ``None``, ``{}`` e um mapping com todas as etapas nulas entregam *nada*: ai o
+    motivo e nomeado, para "nao medido" nao passar por medido (N3).  Uma unica
+    etapa medida ja e medicao do produtor, e ela vence: nenhum motivo e escrito.
+    Um ``LatencyTrace`` tipado (nao mapping) tambem conta (achado A3).
+    """
+
+    if latency is not None and not isinstance(latency, Mapping):
+        dump = getattr(latency, "model_dump", None)
+        if not callable(dump):
+            return False
+        latency = dump()
+    if not isinstance(latency, Mapping):
+        return False
+    return any(
+        isinstance(latency.get(key), (int, float)) and not isinstance(latency.get(key), bool)
+        for key in _LATENCY_KEYS
+    )
 
 
 def _looks_like_trail(value: Mapping[str, Any]) -> bool:

@@ -957,6 +957,34 @@ def test_single_agent_answer_traced_without_pool_names_the_production_reason() -
     assert "trail" not in motivo
 
 
+def test_extra_latency_key_does_not_count_as_measured_latency() -> None:
+    """A2: chave fora das seis tipadas nao sobrevive ao registro, entao nao mede."""
+
+    pipeline = FakeTracedPipeline(
+        ApiPipelineResult(answer=_answer([_citation()]), retrieved_ids=("lmp/art1",)),
+        {"retrieval": {"pool": {"dense": ["lmp/art1"]}}, "latency_ms": {"rerank": 12.0}},
+    )
+
+    trace = make_eval_pipeline(pipeline)({"id": "q010", "pergunta": "Qual o prazo?"}).trace
+
+    assert "latency_ms" in trace["nao_disponivel"]
+
+
+def test_typed_latency_trace_counts_as_measured() -> None:
+    """A3: produtor que entrega LatencyTrace (modelo) nao recebe motivo de ausencia."""
+
+    from src.eval.records import LatencyTrace
+
+    pipeline = FakeTracedPipeline(
+        ApiPipelineResult(answer=_answer([_citation()]), retrieved_ids=("lmp/art1",)),
+        {"retrieval": {"pool": {"dense": ["lmp/art1"]}}, "latency_ms": LatencyTrace(generate=1500.0)},
+    )
+
+    trace = make_eval_pipeline(pipeline)({"id": "q011", "pergunta": "Qual o prazo?"}).trace
+
+    assert "latency_ms" not in trace.get("nao_disponivel", {})
+
+
 def test_retrieval_without_pool_is_named_as_unmeasured() -> None:
     """retrieval sem pool nao e' medicao: omitir o motivo deixaria passar por medido."""
 
@@ -1380,7 +1408,10 @@ def test_answer_traced_sem_pool_medido_mantem_o_motivo_nomeado() -> None:
 
     outcome = pipeline.answer_traced(pergunta, facts_from_question({"pergunta": pergunta}))
 
-    assert outcome.trace == {}
+    # E4.3: a recuperacao que falhou mediu expand+search; o pool continua ausente
+    # (o trace deixou de ser vazio por causa da latencia medida, nao do pool).
+    assert outcome.trace.get("retrieval") is None
+    assert outcome.trace["latency_ms"]["search"] is not None
     assert outcome.result.answer.abstencao is True
 
     trace = make_eval_pipeline(pipeline)({"id": "q000", "pergunta": pergunta}).trace
@@ -1412,5 +1443,85 @@ def test_answer_nao_liga_a_coleta_e_answer_traced_liga(monkeypatch: pytest.Monke
 
     assert vistos[0] is None
     assert vistos[1] is not None
+
+
+# ---------------------------------------------------------------------------
+# E4.3 (latencia por etapa) -- com_identidade: a medicao do produtor vence.
+#
+# O motivo de "nao medido" so e escrito quando o produtor nao entregou nenhuma
+# etapa cronometrada; um mapping com pelo menos uma etapa medida vence, e as
+# etapas nulas dentro dele continuam nulas (nunca zero).
+# ---------------------------------------------------------------------------
+
+E43_CHAVES = ("expand", "embed", "search", "fuse", "generate", "verify")
+
+
+def test_trace_com_latency_do_produtor_nao_recebe_o_motivo_de_nao_medido() -> None:
+    pipeline = FakeTracedPipeline(
+        ApiPipelineResult(answer=_answer([_citation()]), retrieved_ids=("lmp/art1",)),
+        {"latency_ms": {"search": 321.0}},
+    )
+
+    trace = make_eval_pipeline(pipeline)({"id": "q020", "pergunta": "Qual o prazo?"}).trace
+
+    assert isinstance(trace, dict)
+    assert "latency_ms" not in (trace.get("nao_disponivel") or {})
+    validated = RecordTrace.model_validate(trace)
+    assert validated.latency_ms is not None
+    assert validated.latency_ms.search == 321.0
+    assert validated.latency_ms.generate is None
+
+
+@pytest.mark.parametrize(
+    "latency",
+    [None, {}, dict.fromkeys(E43_CHAVES)],
+    ids=["nulo", "vazio", "tudo-nulo"],
+)
+def test_trace_sem_medicao_do_produtor_recebe_o_motivo(latency: Any) -> None:
+    pipeline = FakeTracedPipeline(
+        ApiPipelineResult(answer=_answer([_citation()]), retrieved_ids=("lmp/art1",)),
+        {"latency_ms": latency},
+    )
+
+    trace = make_eval_pipeline(pipeline)({"id": "q021", "pergunta": "Qual o prazo?"}).trace
+
+    assert isinstance(trace, dict)
+    motivo = trace["nao_disponivel"]["latency_ms"]
+    assert "cronometro" in motivo
+
+
+def test_trace_sem_latency_nenhuma_recebe_o_motivo() -> None:
+    pipeline = FakeTracedPipeline(
+        ApiPipelineResult(answer=_answer([_citation()]), retrieved_ids=("lmp/art1",)),
+        {"retrieval": {"pool": {"dense": ["lmp/art1"]}}},
+    )
+
+    trace = make_eval_pipeline(pipeline)({"id": "q022", "pergunta": "Qual o prazo?"}).trace
+
+    assert isinstance(trace, dict)
+    assert "latency_ms" in trace["nao_disponivel"]
+    assert "cronometro" in trace["nao_disponivel"]["latency_ms"]
+
+
+def test_sidecar_do_single_agent_guarda_a_latencia_por_etapa() -> None:
+    """Ponta a ponta: answer_traced -> adaptador -> Trace validado, sem motivo."""
+
+    pipeline, _, _, _ = production_pool_pipeline(count=1)
+
+    trace = make_eval_pipeline(pipeline)(
+        {"id": "q000", "pergunta": _e33_question()}
+    ).trace
+
+    assert isinstance(trace, Mapping)
+    assert "latency_ms" not in (trace.get("nao_disponivel") or {})
+    validated = RecordTrace.model_validate(trace)
+    assert validated.latency_ms is not None
+    assert validated.latency_ms.expand is not None
+    assert validated.latency_ms.search is not None
+    assert validated.latency_ms.generate is not None
+    assert validated.latency_ms.verify is not None
+    # Unicas duas que o caminho nao separa: None, com motivo no relatorio.
+    assert validated.latency_ms.embed is None
+    assert validated.latency_ms.fuse is None
 
 
