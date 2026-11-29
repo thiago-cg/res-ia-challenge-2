@@ -977,7 +977,10 @@ def test_typed_latency_trace_counts_as_measured() -> None:
 
     pipeline = FakeTracedPipeline(
         ApiPipelineResult(answer=_answer([_citation()]), retrieved_ids=("lmp/art1",)),
-        {"retrieval": {"pool": {"dense": ["lmp/art1"]}}, "latency_ms": LatencyTrace(generate=1500.0)},
+        {
+            "retrieval": {"pool": {"dense": ["lmp/art1"]}},
+            "latency_ms": LatencyTrace(generate=1500.0),
+        },
     )
 
     trace = make_eval_pipeline(pipeline)({"id": "q011", "pergunta": "Qual o prazo?"}).trace
