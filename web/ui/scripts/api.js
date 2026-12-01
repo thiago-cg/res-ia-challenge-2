@@ -1,6 +1,6 @@
 /**
  * Cliente HTTP da API do projeto.
- * Mesmo contrato usado pelo Streamlit: POST /chat e GET /health.
+ * Mesmo contrato usado pelo Streamlit: POST /chat e GET /health; POST /chat/imagem para fotos.
  */
 
 export class ErroApi extends Error {
@@ -67,6 +67,40 @@ export function criarCliente(base) {
           status: resposta.status,
           tipo: "http",
         });
+      }
+
+      return resposta.json();
+    },
+
+    /**
+     * Pergunta sobre a foto de um documento (Agente de Visão). `imagem` é o data URL lido em
+     * anexo.js. Erros de arquivo (413, 415, 422) trazem a mensagem do servidor para a tela.
+     */
+    async conversarComImagem({ sessao, mensagem, imagem, fatos, tempoLimite = 90000 }) {
+      const corpo = { session_id: sessao, imagem_base64: imagem, message: mensagem || "" };
+      if (fatos && Object.keys(fatos).length) corpo.facts = fatos;
+
+      const resposta = await comTempoLimite(
+        `${raiz}/chat/imagem`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(corpo),
+        },
+        tempoLimite,
+      );
+
+      if (!resposta.ok) {
+        let detalhe = "Não foi possível analisar a foto.";
+        if ([413, 415, 422].includes(resposta.status)) {
+          try {
+            const dados = await resposta.json();
+            if (typeof dados?.detail === "string") detalhe = dados.detail;
+          } catch {
+            /* corpo sem JSON: fica a mensagem padrão */
+          }
+        }
+        throw new ErroApi(detalhe, { status: resposta.status, tipo: "http" });
       }
 
       return resposta.json();

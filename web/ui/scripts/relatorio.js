@@ -6,9 +6,14 @@
  * conteúdo guardado. Tudo que vem da conversa é escapado: o relatório nunca executa o que a
  * pessoa ou a resposta escreveram.
  *
+ * Fotos anexadas entram no HTML com a legenda e o SHA-256 calculado no envio; a versão em texto
+ * traz só a legenda.
+ *
  * Não promete valor jurídico: é o registro da própria pessoa. Quem orienta como usá-lo é a
  * delegacia, a Defensoria ou um advogado.
  */
+
+import { descreverImagem, normalizarImagem } from "./anexo.js";
 
 export const AVISO_RELATORIO =
   "Este é um registro pessoal, feito a partir da conversa guardada neste aparelho. Ele mostra o que foi " +
@@ -36,6 +41,10 @@ export function formatarMomento(iso, fuso) {
 function linhasDaResposta(resposta) {
   const r = resposta || {};
   const linhas = [];
+  const lido = r.entrada_entendida;
+  if (lido && typeof lido === "object" && lido.resumo) {
+    linhas.push({ tipo: "nota", valor: `O que a Zelia entendeu da foto: ${String(lido.resumo)}` });
+  }
   linhas.push({ tipo: "texto", valor: String(r.resposta ?? "") });
   const citacoes = Array.isArray(r.citacoes) ? r.citacoes : [];
   if (citacoes.length) {
@@ -59,6 +68,12 @@ function linhasDaResposta(resposta) {
   if (r.emergencia) linhas.push({ tipo: "nota", valor: "Resposta de emergência: em perigo, ligue 190." });
   if (r.data_atualizacao_base) linhas.push({ tipo: "nota", valor: `Base atualizada em ${r.data_atualizacao_base}` });
   return linhas;
+}
+
+function legendaDaFoto(imagem) {
+  const partes = [`Foto anexada: ${descreverImagem(imagem)}`];
+  if (imagem.sha256) partes.push(`SHA-256 da foto: ${imagem.sha256}`);
+  return partes.join(" · ");
 }
 
 function paraTexto(texto) {
@@ -93,8 +108,11 @@ export function montarRelatorio(registro, { integro = true, geradoEm = new Date(
   mensagens.forEach((m, i) => {
     const autor = m.papel === "usuario" ? "Você" : "Zelia";
     t.push(`[${i + 1}] ${autor} · ${formatarMomento(m.em, fuso)}`);
-    if (m.papel === "usuario") t.push(paraTexto(m.texto));
-    else {
+    if (m.papel === "usuario") {
+      if (m.texto) t.push(paraTexto(m.texto));
+      const foto = normalizarImagem(m.imagem);
+      if (foto) t.push(`[${legendaDaFoto(foto)}. A imagem está na versão HTML do relatório.]`);
+    } else {
       for (const linha of linhasDaResposta(m.resposta)) {
         if (linha.tipo === "texto") t.push(paraTexto(linha.valor));
         else if (linha.tipo === "lista") t.push(`${linha.titulo}:`, ...linha.itens.map((i2) => `  - ${i2}`));
@@ -115,8 +133,15 @@ export function montarRelatorio(registro, { integro = true, geradoEm = new Date(
         formatarMomento(m.em, fuso),
       )}</time></header>`;
       let conteudo = "";
-      if (m.papel === "usuario") conteudo = `<p>${escaparHtml(paraTexto(m.texto)).replace(/\n/g, "<br>")}</p>`;
-      else {
+      if (m.papel === "usuario") {
+        if (m.texto) conteudo = `<p>${escaparHtml(paraTexto(m.texto)).replace(/\n/g, "<br>")}</p>`;
+        const foto = normalizarImagem(m.imagem);
+        if (foto) {
+          conteudo += `<figure><img src="${foto.dataUrl}" alt="Foto anexada à mensagem ${i + 1}"><figcaption>${escaparHtml(
+            legendaDaFoto(foto),
+          )}</figcaption></figure>`;
+        }
+      } else {
         for (const linha of linhasDaResposta(m.resposta)) {
           if (linha.tipo === "texto") conteudo += `<p>${escaparHtml(paraTexto(linha.valor)).replace(/\n/g, "<br>")}</p>`;
           else if (linha.tipo === "lista")
@@ -148,6 +173,8 @@ export function montarRelatorio(registro, { integro = true, geradoEm = new Date(
   .fim{margin-top:24px;border-top:2px solid #1e2a3a;padding-top:12px;font-size:13px}
   .hash{font-family:ui-monospace,Menlo,monospace;word-break:break-all}
   .alerta{color:#8f1d17;font-weight:600}
+  figure{margin:8px 0} figure img{max-width:100%;max-height:520px;border:1px solid #d9dee5;border-radius:8px}
+  figcaption{font-size:12px;color:#4b5a6c;word-break:break-all}
   button{font:inherit;padding:8px 16px;border-radius:999px;border:1px solid #1e2a3a;background:#fff;cursor:pointer;margin-bottom:16px}
   @media print{button{display:none} body{padding:0}}
 </style>

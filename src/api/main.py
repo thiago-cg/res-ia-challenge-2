@@ -25,16 +25,25 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from src.agents import MultiAgentPipeline, Trace, TracedResult
+from src.agents import MultiAgentPipeline, Trace, TracedImageResult, TracedResult
 from src.agents.safety import SafetyAgent
+from src.agents.vision import (
+    ImagemInvalida,
+    decodificar_base64,
+    get_vision,
+    resposta_sem_leitura,
+    validar_imagem,
+)
 from src.api.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
     install_error_handlers,
 )
 from src.api.schemas import (
+    ChatImagemRequest,
     ChatRequest,
     ChatResponse,
+    EntradaEntendida,
     HealthResponse,
     NearbyRequest,
     NearbyResponse,
@@ -717,6 +726,35 @@ class LazyChatPipeline:
             return cast(TracedResult, traced(message, facts))
         return TracedResult(pipeline.answer(message, facts), Trace())
 
+    def answer_image_traced(
+        self,
+        imagem: bytes,
+        mime: str,
+        pergunta: str = "",
+        facts: QueryFacts | None = None,
+    ) -> TracedImageResult:
+        if classify_risk(pergunta).immediate:
+            return TracedImageResult(PipelineResult(emergency_answer(), True, None), Trace())
+
+        pipeline = self._pipeline
+        if pipeline is None:
+            try:
+                pipeline = self._factory()
+            except Exception as exc:
+                logger.error("pipeline_unavailable error=%s", type(exc).__name__)
+                return TracedImageResult(
+                    PipelineResult(fallback_abstain("servico_indisponivel"), False, None),
+                    Trace(),
+                )
+            self._pipeline = pipeline
+        lendo = getattr(pipeline, "answer_image_traced", None)
+        if callable(lendo):
+            return cast(TracedImageResult, lendo(imagem, mime, pergunta, facts))
+        # MULTIAGENT=false: sem Agente de Visão, a foto recebe o pedido de digitar.
+        return TracedImageResult(
+            PipelineResult(resposta_sem_leitura("visao_desligada"), False, None), Trace()
+        )
+
 
 def build_default_pipeline(
     settings: Settings, data_atualizacao_base: str | None
@@ -787,7 +825,15 @@ def _service_out(point: ServicePoint, distance_km: float | None) -> ServiceOut:
 def _with_agents(pipeline: LegalRAGPipeline, settings: Settings) -> ChatPipeline:
     """Serve through the multi-agent layer unless MULTIAGENT=false."""
 
-    return MultiAgentPipeline(pipeline) if settings.multiagent else pipeline
+    if not settings.multiagent:
+        return pipeline
+    try:
+        vision = get_vision(settings)
+    except ValueError as exc:
+        # Configuração de visão errada não pode derrubar o chat de texto.
+        logger.error("vision_unavailable error=%s", exc)
+        vision = None
+    return MultiAgentPipeline(pipeline, vision, vision_timeout=settings.vision_timeout)
 
 
 def build_eval_pipeline() -> Callable[[Mapping[str, Any]], Any]:
@@ -997,6 +1043,64 @@ def create_app(
         )
         return response
 
+    @app.post("/chat/imagem", response_model=ChatResponse)
+    def chat_imagem(payload: ChatImagemRequest, http_request: Request) -> ChatResponse:
+        """Pergunta sobre a foto de um documento. A foto não é guardada nem registrada em log."""
+
+        request_id = getattr(http_request.state, "request_id", None) or uuid4().hex
+        try:
+            imagem = decodificar_base64(payload.imagem_base64)
+            mime = validar_imagem(imagem)
+        except ImagemInvalida as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.mensagem) from None
+        logger.info(
+            "chat_imagem_request request_id=%s session_id=%s mime=%s bytes=%d",
+            request_id,
+            payload.session_id,
+            mime,
+            len(imagem),
+        )
+
+        try:
+            outcome = http_request.app.state.pipeline.answer_image_traced(
+                imagem, mime, payload.message, payload.query_facts()
+            )
+        except Exception as exc:
+            logger.error(
+                "chat_imagem_failure request_id=%s error=%s", request_id, type(exc).__name__
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Não foi possível processar a imagem agora.",
+            ) from None
+
+        result = outcome.result
+        response = ChatResponse.from_answer(
+            result.answer,
+            emergencia=result.emergencia,
+            data_atualizacao_base=result.data_atualizacao_base
+            if result.data_atualizacao_base is not None
+            else http_request.app.state.data_atualizacao_base,
+        )
+        if payload.trace:
+            response.trace = outcome.trace.to_list()
+        leitura = outcome.leitura
+        if leitura is not None:
+            response.entrada_entendida = EntradaEntendida(
+                tipo_documento=leitura.tipo_documento,
+                resumo=leitura.resumo,
+                texto=leitura.texto_extraido,
+                confianca=leitura.confianca,
+            )
+        logger.info(
+            "chat_imagem_response request_id=%s abstencao=%s motivo=%s citacoes=%d",
+            request_id,
+            response.abstencao,
+            response.motivo_abstencao,
+            len(response.citacoes),
+        )
+        return response
+
     @app.post("/services/nearby", response_model=NearbyResponse)
     def services_nearby(payload: NearbyRequest, http_request: Request) -> NearbyResponse:
         """Nearest delegacias. The location is used for this request only: it is never
@@ -1061,6 +1165,7 @@ def create_app(
             "durable": bool(settings.multiagent_enabled),
             "resumable": bool(settings.resumable_conversations_enabled),
             "web_search": bool(settings.web_search_enabled),
+            "visao": bool(settings.multiagent and settings.vision_provider != "desligado"),
         }
         return HealthResponse(**snapshot)
 

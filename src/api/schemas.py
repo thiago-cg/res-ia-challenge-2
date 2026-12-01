@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from src.agents.vision import TAMANHO_MAX_BASE64
 from src.contracts import Answer, Citation, QueryFacts, VigenciaStatus
 
 LEGAL_NOTICE_PREFIX = (
@@ -53,6 +54,34 @@ class ChatRequest(BaseModel):
         return self.facts.to_query_facts() if self.facts is not None else None
 
 
+class ChatImagemRequest(BaseModel):
+    """Foto de documento em base64 (ou data URL). O tipo vem dos bytes, não do cliente."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    session_id: str = Field(min_length=1, max_length=128)
+    imagem_base64: str = Field(min_length=1, max_length=TAMANHO_MAX_BASE64 + 64)
+    #: Pergunta sobre a foto. Vazia, o orquestrador usa uma pergunta padrão.
+    message: str = Field(default="", max_length=2000)
+    facts: ChatFacts | None = None
+    trace: bool = False
+
+    def query_facts(self) -> QueryFacts | None:
+        return self.facts.to_query_facts() if self.facts is not None else None
+
+
+class EntradaEntendida(BaseModel):
+    """O que a Visão leu, já sem dados pessoais, para a usuária conferir."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    modalidade: Literal["imagem"] = "imagem"
+    tipo_documento: str
+    resumo: str
+    texto: str
+    confianca: Literal["alta", "media", "baixa"]
+
+
 class CitationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -85,6 +114,7 @@ class ChatResponse(BaseModel):
     data_atualizacao_base: str | None
     aviso_legal: str
     trace: list[dict] | None = None
+    entrada_entendida: EntradaEntendida | None = None
 
     @classmethod
     def from_answer(

@@ -65,6 +65,9 @@
       <symbol id="i-microfone" viewBox="0 0 24 24">
         <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>
       </symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24">
+        <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3.5"/>
+      </symbol>
       <symbol id="i-lixeira" viewBox="0 0 24 24">
         <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
       </symbol>
@@ -150,10 +153,25 @@
       <div class="thread" id="thread" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversa" tabindex="0"></div>
 
       <div class="composer-area">
+        <div class="anexo-previa" id="anexo-previa" hidden>
+          <img class="anexo-previa__img" id="anexo-previa-img" alt="Foto escolhida">
+          <div class="anexo-previa__texto">
+            <strong id="anexo-previa-nome">Foto</strong>
+            <span>Nomes e números pessoais lidos na foto ficam ocultos na resposta.</span>
+          </div>
+          <button class="botao-icone" type="button" id="anexo-remover" aria-label="Remover foto">
+            <svg class="i" aria-hidden="true"><use href="#i-fechar"/></svg>
+          </button>
+        </div>
+        <p class="anexo-erro" id="anexo-erro" role="alert" hidden></p>
         <form class="composer" id="form-composer" autocomplete="off">
           <label class="sr-only" for="campo">Sua pergunta</label>
           <textarea id="campo" name="mensagem" rows="1" maxlength="8000" placeholder="Conte o que aconteceu…" enterkeyhint="send" aria-describedby="dica-pii"></textarea>
           <div class="composer__acoes">
+            <input type="file" id="anexo-arquivo" accept="image/jpeg,image/png,image/webp" hidden>
+            <button class="botao-icone" type="button" id="anexar" hidden aria-label="Anexar foto de documento" title="Foto de documento">
+              <svg class="i" aria-hidden="true"><use href="#i-camera"/></svg>
+            </button>
             <button class="botao-icone" type="button" id="microfone" disabled title="Em breve" aria-label="Ditado por voz (em breve)">
               <svg class="i" aria-hidden="true"><use href="#i-microfone"/></svg>
             </button>
@@ -165,7 +183,7 @@
         <div class="composer__meta">
           <p class="dica-pii" id="dica-pii">
             <svg class="i" aria-hidden="true"><use href="#i-cadeado"/></svg>
-            Não informe nome, CPF, endereço, telefone ou documentos.
+            Não escreva nome, CPF, endereço ou telefone.
           </p>
           <button class="chip chip--dados" type="button" id="chip-data">
             <svg class="i" aria-hidden="true"><use href="#i-calendario"/></svg>

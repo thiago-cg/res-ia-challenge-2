@@ -40,3 +40,12 @@ def test_nada_vai_para_a_rede_nem_para_localstorage():
         assert "fetch(" not in js and "XMLHttpRequest" not in js and "sendBeacon" not in js, nome
         assert "localStorage" not in js and "sessionStorage" not in js, nome
         assert "innerHTML" not in js, nome
+
+
+def test_composer_tem_anexo_de_foto_escondido_ate_a_api_confirmar():
+    botao = re.search(r'<button[^>]*id="anexar"[^>]*>', HTML).group(0)
+    assert " hidden" in botao
+    campo = re.search(r'<input[^>]*id="anexo-arquivo"[^>]*>', HTML).group(0)
+    assert 'accept="image/jpeg,image/png,image/webp"' in campo
+    app = (UI / "scripts" / "app.js").read_text(encoding="utf-8")
+    assert "el.anexar.hidden = !saude?.capabilities?.visao" in app

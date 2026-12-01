@@ -1,10 +1,11 @@
 /**
- * Pasta segura: guarda conversas apagadas, trancadas, só neste aparelho.
+ * Pasta segura: guarda conversas apagadas, trancadas, só neste aparelho, com as fotos enviadas.
  *
  * Este módulo não toca no DOM. O armazenamento é injetado (`armazem`), então roda igual em Node,
  * com um armazém em memória, e no navegador, com o IndexedDB (armazem-idb.js).
  */
 
+import { normalizarImagem } from "./anexo.js";
 import {
   ErroPin,
   abrirSelo,
@@ -74,9 +75,10 @@ export function normalizarMensagens(mensagens) {
     .filter((m) => m && (m.papel === "usuario" || m.papel === "assistente"))
     .map((m) => {
       const base = { papel: m.papel, em: typeof m.em === "string" ? m.em : null };
-      return m.papel === "usuario"
-        ? { ...base, texto: String(m.texto ?? "") }
-        : { ...base, resposta: m.resposta ? semTrace(m.resposta) : null };
+      if (m.papel === "assistente") return { ...base, resposta: m.resposta ? semTrace(m.resposta) : null };
+      // A foto entra no registro trancado e no código de integridade, junto com o texto.
+      const imagem = normalizarImagem(m.imagem);
+      return imagem ? { ...base, texto: String(m.texto ?? ""), imagem } : { ...base, texto: String(m.texto ?? "") };
     });
 }
 
