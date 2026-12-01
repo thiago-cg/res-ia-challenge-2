@@ -6,7 +6,8 @@
  * formatar) e as URLs só são usadas depois de validadas.
  */
 
-import { criarCliente } from "./api.js";
+import { ErroAnexo, descreverImagem, lerImagem, normalizarImagem } from "./anexo.js";
+import { ErroApi, criarCliente } from "./api.js";
 import { escapar, markdown } from "./markdown.js";
 import { criarPainelDelegacias } from "./delegacias.js";
 import { criarPainelPanico } from "./panico.js";
@@ -70,6 +71,7 @@ const estado = {
   ocupado: false,
   saude: null,
   api: null,
+  anexo: null,
 };
 
 const el = {};
@@ -212,16 +214,43 @@ function htmlAbertura() {
 
 /* --- mensagens ----------------------------------------------------------- */
 
-function renderUsuario(texto) {
+function renderUsuario(texto, imagem) {
   const artigo = document.createElement("article");
   artigo.className = "mensagem mensagem--usuario";
   const bolha = document.createElement("div");
   bolha.className = "bolha bolha--usuario";
-  const paragrafo = document.createElement("p");
-  paragrafo.textContent = texto;
-  bolha.appendChild(paragrafo);
+  const foto = normalizarImagem(imagem);
+  if (foto) {
+    const img = document.createElement("img");
+    img.className = "bolha__foto";
+    img.src = foto.dataUrl;
+    img.alt = `Foto anexada: ${descreverImagem(foto)}`;
+    bolha.appendChild(img);
+  } else if (imagem) {
+    // Histórico do navegador: a foto não é copiada para lá, só a indicação de que existiu.
+    const aviso = document.createElement("p");
+    aviso.className = "bolha__foto-ausente";
+    aviso.textContent = "Foto enviada (não fica no histórico deste navegador).";
+    bolha.appendChild(aviso);
+  }
+  if (texto) {
+    const paragrafo = document.createElement("p");
+    paragrafo.textContent = texto;
+    bolha.appendChild(paragrafo);
+  }
   artigo.appendChild(bolha);
   return artigo;
+}
+
+/** O que o Agente de Visão leu da foto, para a pessoa conferir (dados pessoais já ocultados). */
+function htmlEntendido(lido) {
+  if (!lido || typeof lido !== "object") return "";
+  const resumo = escapar(String(lido.resumo || "Documento lido."));
+  const texto = String(lido.texto || "").trim();
+  const detalhe = texto
+    ? `<details><summary>Ver o texto lido (dados pessoais ocultados)</summary><pre>${escapar(texto)}</pre></details>`
+    : "";
+  return `<div class="entendido"><strong>O que entendi da foto:</strong> ${resumo}${detalhe}</div>`;
 }
 
 function htmlFonte(citacao) {
@@ -418,6 +447,7 @@ function renderResposta(resposta) {
     if (encaminhamentos.length) conteudo += htmlAjuda(encaminhamentos);
     conteudo += htmlMeta(resposta);
   } else {
+    conteudo += htmlEntendido(resposta.entrada_entendida);
     conteudo += `<div class="bolha bolha--assistente"><span class="bolha__autor">Zelia</span>${markdown(resposta.resposta)}</div>`;
 
     if (resposta.abstencao) {
@@ -488,7 +518,7 @@ function renderThread() {
   for (const mensagem of estado.mensagens) {
     el.thread.appendChild(
       mensagem.papel === "usuario"
-        ? renderUsuario(mensagem.texto)
+        ? renderUsuario(mensagem.texto, mensagem.imagem)
         : renderResposta(mensagem.resposta),
     );
   }
@@ -527,14 +557,18 @@ function fatosAtuais() {
 
 async function enviar(texto) {
   const limpo = String(texto || "").trim().slice(0, LIMITE_CARACTERES);
-  if (!limpo || estado.ocupado) return;
+  const anexo = estado.anexo;
+  if ((!limpo && !anexo) || estado.ocupado) return;
 
   estado.ocupado = true;
   atualizarEnviar();
 
-  estado.mensagens.push({ papel: "usuario", texto: limpo, em: agoraIso() });
-  el.thread.appendChild(renderUsuario(limpo));
+  const pergunta = { papel: "usuario", texto: limpo, em: agoraIso() };
+  if (anexo) pergunta.imagem = anexo;
+  estado.mensagens.push(pergunta);
+  el.thread.appendChild(renderUsuario(limpo, anexo));
   limparCampo();
+  limparAnexo();
   salvarHistorico();
 
   const digitando = renderDigitando();
@@ -542,8 +576,14 @@ async function enviar(texto) {
   rolarParaFim(true);
 
   try {
-    const resposta =
-      estado.modo === "demo"
+    const resposta = anexo
+      ? await estado.api.conversarComImagem({
+          sessao: estado.sessao,
+          mensagem: limpo,
+          imagem: anexo.dataUrl,
+          fatos: fatosAtuais(),
+        })
+      : estado.modo === "demo"
         ? await respostaComAtraso(limpo)
         : estado.duravelAtivo
           ? await enviarDuravel(limpo)
@@ -568,8 +608,15 @@ async function enviar(texto) {
     } else {
       anunciar("Nova resposta da Zelia.");
     }
-  } catch {
+  } catch (falha) {
     digitando.remove();
+    if (anexo) {
+      // A foto volta para o campo: "Tentar de novo" e o botão de enviar a reenviam.
+      definirAnexo(anexo);
+      if (falha instanceof ErroApi && [413, 415, 422].includes(falha.status)) {
+        mostrarErroAnexo(falha.message);
+      }
+    }
     const acompanhando = estaNoFim();
     const erro = renderErro(limpo);
     el.thread.appendChild(erro);
@@ -602,7 +649,45 @@ function ajustarAltura() {
 }
 
 function atualizarEnviar() {
-  el.enviar.disabled = !el.campo.value.trim() || estado.ocupado;
+  el.enviar.disabled = (!el.campo.value.trim() && !estado.anexo) || estado.ocupado;
+}
+
+/* --- foto anexada -------------------------------------------------------- */
+
+function mostrarErroAnexo(texto) {
+  el.anexoErro.textContent = texto || "";
+  el.anexoErro.hidden = !texto;
+}
+
+function definirAnexo(anexo) {
+  estado.anexo = anexo;
+  el.anexoPreviaImg.src = anexo.dataUrl;
+  el.anexoPreviaNome.textContent = descreverImagem(anexo);
+  el.anexoPrevia.hidden = false;
+  el.campo.placeholder = "Sua pergunta (opcional)…";
+  atualizarEnviar();
+}
+
+function limparAnexo() {
+  estado.anexo = null;
+  el.anexoPrevia.hidden = true;
+  el.anexoPreviaImg.removeAttribute("src");
+  el.campo.placeholder = el.placeholderPadrao;
+  atualizarEnviar();
+}
+
+async function escolherFoto(arquivo) {
+  mostrarErroAnexo("");
+  try {
+    definirAnexo(await lerImagem(arquivo));
+    anunciar("Foto anexada. Escreva sua pergunta sobre o documento ou envie assim mesmo.");
+    el.campo.focus();
+  } catch (erro) {
+    limparAnexo();
+    mostrarErroAnexo(erro instanceof ErroAnexo ? erro.message : "Não foi possível ler a foto.");
+  } finally {
+    el.anexoArquivo.value = "";
+  }
 }
 
 function limparCampo() {
@@ -651,7 +736,13 @@ function salvarPreferencias() {
 function salvarHistorico() {
   if (!estado.historico) return;
   try {
-    const dados = estado.mensagens.slice(-LIMITE_MENSAGENS);
+    // A foto não vai para o localStorage: é grande e ficaria sem a proteção do PIN.
+    // Para guardá-la, a pessoa usa a Pasta segura, que tranca a imagem junto com a conversa.
+    const dados = estado.mensagens.slice(-LIMITE_MENSAGENS).map((m) => {
+      if (!m.imagem) return m;
+      const { dataUrl: _foto, ...semFoto } = m.imagem;
+      return { ...m, imagem: semFoto };
+    });
     localStorage.setItem(CHAVE_HISTORICO, JSON.stringify(dados));
   } catch {
     /* sem espaço: ignora */
@@ -698,6 +789,7 @@ function alternarHistorico() {
 
 function apagarConversa() {
   estado.mensagens = [];
+  limparAnexo();
   estado.sessao = novaSessao();
   try {
     localStorage.removeItem(CHAVE_HISTORICO);
@@ -815,12 +907,14 @@ function aplicarSaude(saude) {
   el.fontesData.textContent = data || "não informada";
   el.fontesIndice.textContent = saude?.index_version || "não informado";
   el.fontesStatus.textContent = disponivel ? "disponíveis" : "parcialmente disponíveis";
+  el.anexar.hidden = !saude?.capabilities?.visao;
 }
 
 function aplicarModoDemo(motivo = "API não conectada") {
   estado.modo = "demo";
   atualizarSelo("selo--offline", "Modo demonstração");
   el.statusTexto.textContent = "Modo demonstração. As respostas são exemplos do contrato da API.";
+  el.anexar.hidden = true;
   el.statusServico.className = "status status--offline";
   el.notaBase.hidden = true;
   el.faixaDemo.hidden = false;
@@ -834,6 +928,7 @@ function aplicarSaudeDesconhecida() {
   estado.saude = null;
   atualizarSelo("selo--degradado", "Status indisponível");
   el.statusTexto.textContent = "Status dos serviços indisponível no momento.";
+  el.anexar.hidden = true;
   el.statusServico.className = "status status--degradado";
   el.notaBase.textContent = "Data da base não informada.";
   el.notaBase.hidden = false;
@@ -927,6 +1022,17 @@ function ligarEventos() {
   el.form.addEventListener("submit", (evento) => {
     evento.preventDefault();
     enviar(el.campo.value);
+  });
+
+  el.anexar.addEventListener("click", () => el.anexoArquivo.click());
+  el.anexoArquivo.addEventListener("change", () => {
+    const arquivo = el.anexoArquivo.files?.[0];
+    if (arquivo) escolherFoto(arquivo);
+  });
+  el.anexoRemover.addEventListener("click", () => {
+    limparAnexo();
+    mostrarErroAnexo("");
+    el.campo.focus();
   });
 
   el.campo.addEventListener("input", () => {
@@ -1174,6 +1280,14 @@ function iniciar() {
   el.fontesData = document.getElementById("fontes-data");
   el.fontesIndice = document.getElementById("fontes-indice");
   el.fontesStatus = document.getElementById("fontes-status");
+  el.anexar = document.getElementById("anexar");
+  el.anexoArquivo = document.getElementById("anexo-arquivo");
+  el.anexoPrevia = document.getElementById("anexo-previa");
+  el.anexoPreviaImg = document.getElementById("anexo-previa-img");
+  el.anexoPreviaNome = document.getElementById("anexo-previa-nome");
+  el.anexoRemover = document.getElementById("anexo-remover");
+  el.anexoErro = document.getElementById("anexo-erro");
+  el.placeholderPadrao = el.campo.placeholder;
 
   const preferencias = lerPreferencias();
   estado.historico = preferencias.historico;

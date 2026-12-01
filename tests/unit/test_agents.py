@@ -184,7 +184,7 @@ def test_each_agent_declares_a_single_responsibility() -> None:
 
     names = [agent.name for agent in multi.agents]
 
-    assert names == ["seguranca", "recuperacao", "resposta", "verificador"]
+    assert names == ["seguranca", "visao", "recuperacao", "resposta", "verificador"]
     assert all(agent.responsibility for agent in multi.agents)
 
 

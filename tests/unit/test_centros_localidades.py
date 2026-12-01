@@ -43,7 +43,10 @@ def test_achar_centros_separa_achados_e_faltando():
 
 def test_acrescentar_nao_repete_nomes_existentes(tmp_path):
     caminho = tmp_path / "localidades.csv"
-    caminho.write_text("uf,nome,municipio,latitude,longitude\nDF,Guará II,Brasília,-15.83,-47.98\n")
+    caminho.write_text(
+        "uf,nome,municipio,latitude,longitude\nDF,Guará II,Brasília,-15.83,-47.98\n",
+        encoding="utf-8",
+    )
     novas = modulo.acrescentar(caminho, {"Guará II": (-15.83, -47.98), "Guará I": (-15.82, -47.97)})
     assert novas == ["Guará I"]
     nomes = [linha["nome"] for linha in csv.DictReader(caminho.open(encoding="utf-8"))]

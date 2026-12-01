@@ -2,6 +2,9 @@
 
 Flow (see docs/12-arquitetura-multiagente.md):
 
+    [foto] Segurança (na pergunta) ─▶ Visão ──sem leitura──▶ pedido de nova foto (fim)
+                                        │ texto do documento + pergunta
+                                        ▼
     Segurança ──emergência──▶ resposta de emergência (fim)
         │ liberado
         ▼
@@ -28,6 +31,15 @@ from src.agents.base import ORCHESTRATOR, AgentMessage, Trace
 from src.agents.retrieval import RetrievalAgent
 from src.agents.safety import SafetyAgent
 from src.agents.verifier import Verdict, VerifierAgent
+from src.agents.vision import (
+    PERGUNTA_PADRAO,
+    LeituraImagem,
+    VisionAgent,
+    VisionClient,
+    compor_mensagem,
+    consulta_de_busca,
+    resposta_sem_leitura,
+)
 from src.contracts import QueryFacts
 from src.retrieve.query import default_facts
 
@@ -42,11 +54,22 @@ class TracedResult:
     trace: Trace
 
 
+@dataclass(frozen=True)
+class TracedImageResult:
+    result: Any  # PipelineResult
+    trace: Trace
+    #: O que a Visão entendeu da foto (sem dados pessoais), para mostrar à usuária.
+    leitura: LeituraImagem | None = None
+
+
 class MultiAgentPipeline:
     """Drop-in replacement for ``LegalRAGPipeline`` with visible collaboration."""
 
-    def __init__(self, pipeline: Any) -> None:
+    def __init__(
+        self, pipeline: Any, vision: VisionClient | None = None, *, vision_timeout: float = 60
+    ) -> None:
         self.pipeline = pipeline
+        self.vision = VisionAgent(vision, timeout=vision_timeout)
         self.safety = SafetyAgent()
         self.retrieval = RetrievalAgent(pipeline)
         self.answerer = AnswerAgent(pipeline)
@@ -54,7 +77,7 @@ class MultiAgentPipeline:
 
     @property
     def agents(self) -> list[Any]:
-        return [self.safety, self.retrieval, self.answerer, self.verifier]
+        return [self.safety, self.vision, self.retrieval, self.answerer, self.verifier]
 
     # ChatPipeline protocol -------------------------------------------------
     def answer(self, message: str, facts: QueryFacts | None = None) -> Any:
@@ -72,17 +95,75 @@ class MultiAgentPipeline:
             result = pipeline._result(risk.payload["answer"], emergencia=True)
             return TracedResult(result, trace)
 
+        return TracedResult(self._from_retrieval(message, facts, trace), trace)
+
+    def answer_image_traced(
+        self,
+        imagem: bytes,
+        mime: str,
+        pergunta: str = "",
+        facts: QueryFacts | None = None,
+    ) -> TracedImageResult:
+        """Foto de documento: Segurança na pergunta, Visão, e o resto do fluxo como no texto.
+
+        A Segurança olha só as palavras da usuária. O texto de um boletim de ocorrência narra
+        agressões passadas, e tratá-lo como pedido de socorro trocaria toda resposta sobre o
+        documento pela tela de emergência.
+        """
+
+        trace = Trace()
+        trace.start()
+        pipeline = self.pipeline
+        pergunta = pergunta.strip() or PERGUNTA_PADRAO
+
+        risk = self.safety.assess(pergunta, trace_id=trace.trace_id, next_agent=self.vision.name)
+        trace.record(risk)
+        if risk.kind == "emergencia":
+            return TracedImageResult(
+                pipeline._result(risk.payload["answer"], emergencia=True), trace
+            )
+
+        lido = self.vision.read(imagem, mime, trace_id=trace.trace_id)
+        trace.record(lido)
+        if lido.kind != "entrada_normalizada":
+            motivo = lido.payload["motivo"]
+            self._final(trace, f"sem análise da imagem: {motivo}")
+            return TracedImageResult(
+                pipeline._result(resposta_sem_leitura(motivo), emergencia=False),
+                trace,
+                lido.payload.get("leitura"),
+            )
+
+        leitura: LeituraImagem = lido.payload["leitura"]
+        result = self._from_retrieval(
+            compor_mensagem(pergunta, leitura),
+            facts,
+            trace,
+            search=consulta_de_busca(pergunta, leitura),
+        )
+        return TracedImageResult(result, trace, leitura)
+
+    def _from_retrieval(
+        self, message: str, facts: QueryFacts | None, trace: Trace, *, search: str | None = None
+    ) -> Any:
+        """Recuperação e o laço Resposta ⇄ Verificador.
+
+        ``search`` é o texto da busca quando ele difere do que o Agente de Resposta lê (foto:
+        a busca recebe uma consulta limpa; a resposta, o trecho do documento).
+        """
+
+        pipeline = self.pipeline
+
         # 2. Retrieval -----------------------------------------------------
-        found = self.retrieval.search(message, facts, trace_id=trace.trace_id)
+        found = self.retrieval.search(search or message, facts, trace_id=trace.trace_id)
         trace.record(found)
         evidence = found.payload["evidence"]
         if found.kind == "sem_evidencia":
             self._final(trace, f"abstenção: {evidence.abstain_reason}")
-            return TracedResult(pipeline._abstain(evidence.abstain_reason), trace)
+            return pipeline._abstain(evidence.abstain_reason)
 
         # 3-4. Answer <-> Verifier loop ------------------------------------
-        result = self._write_and_verify(message, evidence, trace)
-        return TracedResult(result, trace)
+        return self._write_and_verify(message, evidence, trace)
 
     # Internals -------------------------------------------------------------
     def _write_and_verify(self, message: str, evidence: Any, trace: Trace) -> Any:
