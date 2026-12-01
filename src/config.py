@@ -56,6 +56,20 @@ class Settings(BaseSettings):
     #: weak ranker and equal weights let it outvote the dense leg.
     hybrid_lexical_weight: float = Field(default=0.2, ge=0.0)
 
+    #: Profundidade de busca: limite por fonte (densa e lexical), por
+    #: subpergunta, no caminho híbrido `retrieval_path="fallback"`.
+    #: 200 é o braço medido, não um chute: no sweep ao vivo (índice real, 55
+    #: perguntas respondíveis do split `test`, teto por artigo 3) depth 200
+    #: deu recall@10 0,6818 contra 0,6273 de depth 50 (+5,45 pp; IC95
+    #: [+0,91; +10,91]; 5 ganhos, 0 perdas; McNemar p=0,0625). Evidência em
+    #: `.diag/etapa5/e51/brief.md` e `docs/reviews/etapa4-sistema-vivo.md`
+    #: §4; a decisão canônica fica em docs/reviews/estrategia-recomendada.md.
+    #: Revalidado no pipeline de produção (max_candidates=150, 110 respondíveis):
+    #: 0,6470 contra 0,6212 em 50 (+2,58 pp; IC95 [+0,76; +4,85]; McNemar p=0,031).
+    #: Revalidar: `python scripts/sweep_depth.py --depths 50,200`.
+    #: O caminho `target` não usa este campo: continua em TARGET_BM25_LIMIT.
+    search_depth: int = Field(default=200, gt=0)
+
     #: Reranking of the candidate pool.  "llm" asks the configured LLM to
     #: order the top rerank_pool candidates by legal relevance; "none" keeps
     #: the fusion order.

@@ -51,7 +51,7 @@ produzido e os gates G4/G6 não foram atingidos.
 | D3  | `norm_versions` é evento/proveniência                          | Seleção por `device_versions.vigencia_*`                  |
 | D4  | LLM devolve só `device_id` + afirmação                         | Versão anexada pela recuperação, nunca pelo LLM           |
 | D5  | Alvo = BM25 top 100/subpergunta → união 150 → MaxSim → top 10  | Qdrant `late` + `bm25`                                    |
-| D6  | Fallback = denso + FTS top 50 → RRF → rerank opcional → top 10 | Postgres + pgvector                                       |
+| D6  | Fallback = denso + FTS top search_depth (200) → RRF → rerank opcional → top 10 | Postgres + pgvector                                       |
 | D7  | Citação sempre renderizada pelo sistema                        | `resolve_citation` + verificador                          |
 | D8  | Jusbrasil não é raspado                                        | Doutrina fora do MVP                                      |
 | D9  | Perguntas não saem da infraestrutura sem retenção zero         | Embedder local; LLM mock/local no padrão                  |
@@ -64,7 +64,7 @@ produzido e os gates G4/G6 não foram atingidos.
 - `MAX_DEVICES=10`; `MAX_CONTEXT_TOKENS=6000`; `MAX_SUBQUESTIONS=3`; `MAX_AGENT_LOOPS=3`.
 - Postgres 17 + pgvector; Qdrant `v1.15.3`; `qdrant-client` fixado após o smoke test.
 - Alvo: BM25 top 100 por subpergunta → união 150 → MaxSim → dedupe por artigo → top 10.
-- Fallback: denso + FTS top 50 → RRF → rerank opcional → dedupe → top 10.
+- Fallback: denso + FTS top `search_depth` (200 por padrão) → RRF → rerank opcional → dedupe → top 10.
 - LLM nunca escolhe `norm_version_id`; a recuperação anexa a versão.
 - Nenhum scraping do Jusbrasil; doutrina fora do MVP.
 - Nenhum log de texto integral/PII; retenção zero ou curta.

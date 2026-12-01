@@ -111,7 +111,7 @@ Se não houver GPU:
 ```text
 Indexação:  harrier-oss-v1-0.6b -> pgvector (denso)
 Consulta:   harrier-oss-v1-0.6b -> pgvector + FTS
-Rerank:     pplx-embed-v2-late-0.6b sobre o top 50 (opcional)
+Rerank:     pplx-embed-v2-late-0.6b sobre o pool (search_depth, 200 por padrão)
 ```
 
 Esse caminho é uma contingência para o protótipo rodar em qualquer máquina. Ele **não** substitui o desenho-alvo: perde o índice multivector do 9B e usa outro espaço vetorial na primeira etapa. O Harrier entra como fallback, não como escolha principal.
@@ -229,7 +229,7 @@ A árvore completa, com todos os arquivos por task, está em [`10-plano-implemen
    └─ divide em até 3 subperguntas
 4. Para cada subpergunta, em paralelo:
    ├─ alvo: BM25 esparso no Qdrant (top 100)
-   ├─ fallback: denso no pgvector + FTS (top 50)
+   ├─ fallback: denso no pgvector + FTS (top search_depth, 200 por padrão)
    └─ união (máx. 150 candidatos)
 5. MaxSim / rerank
    ├─ alvo: MaxSim no Qdrant

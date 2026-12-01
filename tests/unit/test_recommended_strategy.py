@@ -6,6 +6,10 @@ docs/reviews/estrategia-recomendada.md.  This module makes that decision
 explicit, so changing one of these values requires changing the document (and
 this test) in the same commit rather than drifting in silence.
 
+`search_depth` (E5.1) is the exception to the "110 questions" provenance:
+it was measured on the 55 answerable questions of the test split, in the live
+sweep, and the table is in the same document.
+
 To change it on purpose: re-run scripts/sweep_retrieval.py and
 scripts/benchmark_e2e.py, update the document, then update this test.
 """
@@ -47,6 +51,13 @@ def test_retrieval_profile_matches_the_benchmarked_decision() -> None:
     )
     assert _default("llm_max_tokens") == 0, (
         "a token cap truncates the reasoning model JSON and fails verification"
+    )
+    assert _default("search_depth") == 200, (
+        "depth 200 is the measured arm, not a guess: recall@10 0.6818 against "
+        "0.6273 at 50 (+5.45 pp; 95% CI [+0.91; +10.91]; 5 wins, 0 losses; "
+        "McNemar p=0.0625). Evidence: docs/reviews/estrategia-recomendada.md "
+        "and docs/reviews/etapa4-sistema-vivo.md; re-validate with "
+        "python scripts/sweep_depth.py --depths 50,200"
     )
 
 
@@ -103,3 +114,14 @@ def test_canonical_strategy_document_exists() -> None:
         "the decision is recorded in docs/reviews/estrategia-recomendada.md; "
         "deleting it leaves the defaults unexplained"
     )
+
+
+def test_canonical_strategy_document_records_the_search_depth() -> None:
+    # E5.1: the depth is a default like the others, so the document has to
+    # carry the measured table and the re-validation command.
+    document = CANONICAL_DOC.read_text(encoding="utf-8")
+
+    assert "search_depth" in document, (
+        "the depth default must be explained in the canonical document, not only in config.py"
+    )
+    assert "sweep_depth.py" in document, "the re-validation command has to be written down"

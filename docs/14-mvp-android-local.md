@@ -204,7 +204,7 @@ schema é gerado no build, não versionado por migrations do Room.
 2. **Extração determinística** da data do fato (porta de `extract_data_fato`).
 3. **Expansão** por `expansion.json`.
 4. **Duas buscas em paralelo**: FTS5 (BM25) e varredura vetorial int8 sobre
-   `vectors.int8.bin` mapeado. Cada uma top 50 → **RRF k=60, peso lexical 0,2**.
+   `vectors.int8.bin` mapeado. Cada uma top `search_depth` (200 por padrão) → **RRF k=60, peso lexical 0,2**.
 5. **Filtro de vigência**, dedupe com teto 3 por artigo, ordem preservada.
 6. **Prompt ≤ 800 tokens**: sistema comprimido + 3 dispositivos (sem
    `explicacao`, que a UI mostra na tela) + pergunta.

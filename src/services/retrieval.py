@@ -202,6 +202,7 @@ def recuperar(
             path=deps.settings.retrieval_path,
             data_fato=plan.fatos.data_fato,
             lexical_weight=deps.settings.hybrid_lexical_weight,
+            per_search_limit=deps.settings.search_depth,
             coleta=coletor,
         )
     except Exception:
