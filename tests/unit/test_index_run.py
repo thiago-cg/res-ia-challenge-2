@@ -6,8 +6,14 @@ import pytest
 
 from src.contracts import IndexReport
 from src.index import run
-from src.index.chunk import build_chunks
-from src.index.qdrant import ALIAS_NAME
+from src.index.chunk import Chunk, build_chunks
+from src.index.qdrant import (
+    ALIAS_NAME,
+    DENSE_ALIAS,
+    DENSE_COLLECTION_PHYSICAL_NAME,
+    DENSE_VECTOR,
+    point_id,
+)
 from tests.fixtures.chunk_seed import lmp_art22_devices, lmp_art22_versions
 
 
@@ -105,6 +111,8 @@ class FakeClient:
     def __init__(self, *, fail_exists: bool = False) -> None:
         self.fail_exists = fail_exists
         self.collections: set[str] = set()
+        self.created: list[dict] = []
+        self.payload_indexes: list[dict] = []
         self.aliases: list[SimpleNamespace] = []
         self.upserts: list[dict] = []
         self.closed = False
@@ -118,7 +126,17 @@ class FakeClient:
         return name in self.collections
 
     def create_collection(self, **kwargs) -> None:
+        self.created.append(kwargs)
         self.collections.add(kwargs["collection_name"])
+
+    def create_payload_index(self, collection_name, field_name, field_schema) -> None:
+        self.payload_indexes.append(
+            {
+                "collection_name": collection_name,
+                "field_name": field_name,
+                "field_schema": field_schema,
+            }
+        )
 
     def get_aliases(self):
         return SimpleNamespace(aliases=self.aliases)
@@ -143,6 +161,39 @@ class FakeClient:
 
 def chunks():
     return build_chunks(lmp_art22_devices(), lmp_art22_versions()).chunks
+
+
+COPY_EMBEDDING = "[0.1,0.2,0.3,0.4]"
+COPY_MODEL = "qwen/qwen3-embedding-8b"
+COPY_REVISION = "openrouter:qwen/qwen3-embedding-8b"
+COPY_TEXT_HASH = "f" * 64
+
+
+def copy_row(chunk: Chunk, *, embedding: str | None = COPY_EMBEDDING) -> tuple:
+    """One row of the qdrant-copy SQL: the 17 chunk columns plus 4 stored ones."""
+    return (
+        chunk.device_id,
+        chunk.parent_id,
+        chunk.norm_version_id,
+        chunk.norm_id,
+        chunk.artigo_id,
+        chunk.tipo,
+        chunk.rotulo,
+        chunk.caminho,
+        chunk.texto_literal,
+        chunk.contexto,
+        chunk.citacao,
+        chunk.vigencia_status,
+        chunk.vigencia_inicio,
+        chunk.vigencia_fim,
+        chunk.search_text,
+        chunk.qdrant_point_id,
+        chunk.content_hash,
+        embedding,
+        COPY_MODEL,
+        COPY_REVISION,
+        COPY_TEXT_HASH,
+    )
 
 
 def test_index_fallback_embeds_and_updates_each_version() -> None:
@@ -435,3 +486,154 @@ def test_main_prints_compact_report(monkeypatch, capsys) -> None:
     assert "fallback: indexed=3 skipped=1 errors=0 model=fake-encoder@rev-1" in (
         capsys.readouterr().out
     )
+
+
+def test_index_qdrant_copy_uploads_stored_vectors_and_metadata(monkeypatch) -> None:
+    # The stored vectors are already paid for: the copy path must never touch
+    # the encoder, or the 10,797 rows would be re-embedded with fresh variance.
+    def no_encoder(settings):
+        raise AssertionError("qdrant-copy must not build an encoder")
+
+    monkeypatch.setattr(run, "get_encoder", no_encoder)
+    chunk = chunks()[0]
+    conn = FakeConnection(rows=[copy_row(chunk)], typmod_row=(4,))
+    client = FakeClient()
+
+    report = run.index_qdrant_copy(conn, client=client)
+
+    assert report.path == "qdrant_copy"
+    assert report.indexed == 1
+    assert report.skipped == 0
+    assert report.errors == []
+    assert report.model == COPY_MODEL
+    assert report.model_revision == COPY_REVISION
+
+    copy_sql = next(sql for sql, _ in conn.executions if "dv.embedding::text" in sql)
+    normalized = " ".join(copy_sql.split())
+    assert "dv.embedding IS NOT NULL" in normalized
+
+    assert len(client.upserts) == 1
+    assert client.upserts[0]["collection_name"] == DENSE_ALIAS
+    point = client.upserts[0]["points"][0]
+    assert point.id == str(point_id(chunk.device_id, chunk.norm_version_id))
+    assert point.vector[DENSE_VECTOR] == [0.1, 0.2, 0.3, 0.4]
+    assert point.payload["device_id"] == chunk.device_id
+    assert point.payload["norm_version_id"] == chunk.norm_version_id
+    assert point.payload["vigencia_status"] == chunk.vigencia_status
+    assert point.payload["embedding_model"] == COPY_MODEL
+    assert point.payload["embedding_model_revision"] == COPY_REVISION
+    assert point.payload["embedding_text_hash"] == COPY_TEXT_HASH
+    assert client.created[0]["vectors_config"][DENSE_VECTOR].size == 4
+    assert DENSE_COLLECTION_PHYSICAL_NAME in client.collections
+
+
+def test_index_qdrant_copy_skips_rows_without_an_embedding() -> None:
+    kept, missing = chunks()[0], chunks()[1]
+    conn = FakeConnection(
+        rows=[copy_row(kept), copy_row(missing, embedding=None)],
+        typmod_row=(4,),
+    )
+    client = FakeClient()
+
+    report = run.index_qdrant_copy(conn, client=client)
+
+    assert report.indexed == 1
+    assert report.skipped == 1
+    assert report.errors == []
+    points = [point for call in client.upserts for point in call["points"]]
+    assert [point.payload["device_id"] for point in points] == [kept.device_id]
+
+
+def test_index_qdrant_copy_refuses_a_dimension_mismatch_before_any_upsert() -> None:
+    # The column is vector(1024); a stored vector of another width cannot be
+    # copied, and uploading the good rows first would leave Qdrant half filled.
+    conn = FakeConnection(rows=[copy_row(chunks()[0])], typmod_row=(1024,))
+    client = FakeClient()
+
+    report = run.index_qdrant_copy(conn, client=client)
+
+    assert report.indexed == 0
+    assert report.skipped == 1
+    assert report.errors
+    assert "vector(1024)" in report.errors[0]
+    assert "dimension mismatch" in report.errors[0]
+    assert client.upserts == []
+    assert client.collections == set()
+
+
+def test_index_qdrant_copy_refuses_mixed_widths_without_a_declared_size() -> None:
+    # vector (no size) reports no declared width; mixed rows still must not
+    # produce a half-filled collection.
+    conn = FakeConnection(
+        rows=[
+            copy_row(chunks()[0]),
+            copy_row(chunks()[1], embedding="[0.1,0.2,0.3]"),
+        ],
+        typmod_row=None,
+    )
+    client = FakeClient()
+
+    report = run.index_qdrant_copy(conn, client=client)
+
+    assert report.indexed == 0
+    assert report.skipped == 2
+    assert client.upserts == []
+    assert any("inconsistent" in error for error in report.errors)
+
+
+def test_index_qdrant_copy_upserts_in_batches() -> None:
+    conn = FakeConnection(rows=[copy_row(chunk) for chunk in chunks()], typmod_row=(4,))
+    client = FakeClient()
+
+    report = run.index_qdrant_copy(conn, client=client, batch_size=2)
+
+    assert report.indexed == len(chunks())
+    assert [len(call["points"]) for call in client.upserts] == [2, 2]
+
+
+def test_build_parser_accepts_qdrant_copy() -> None:
+    args = run.build_parser().parse_args(["--path", "qdrant-copy"])
+
+    assert args.path == "qdrant-copy"
+
+
+def test_main_returns_one_when_qdrant_copy_reports_errors(monkeypatch, capsys) -> None:
+    client = FakeClient()
+    monkeypatch.setattr(run, "_connect", lambda url: FakeConnection())
+    monkeypatch.setattr(run, "make_client", lambda url: client)
+    monkeypatch.setattr(
+        run,
+        "index_qdrant_copy",
+        lambda conn, **kwargs: IndexReport(
+            path="qdrant_copy",
+            indexed=0,
+            skipped=1,
+            errors=["boom"],
+            model="qwen/qwen3-embedding-8b",
+        ),
+    )
+
+    assert run.main(["--path", "qdrant-copy"]) == 1
+    captured = capsys.readouterr()
+    assert "qdrant_copy: indexed=0 skipped=1 errors=1" in captured.out
+    assert "FAIL boom" in captured.err
+    assert client.closed is True
+
+
+def test_main_runs_qdrant_copy_from_stored_vectors(monkeypatch, capsys) -> None:
+    def no_encoder(settings):
+        raise AssertionError("qdrant-copy must not build an encoder")
+
+    chunk = chunks()[0]
+    conn = FakeConnection(rows=[copy_row(chunk)], typmod_row=(4,))
+    client = FakeClient()
+    monkeypatch.setattr(run, "get_encoder", no_encoder)
+    monkeypatch.setattr(run, "_connect", lambda url: conn)
+    monkeypatch.setattr(run, "make_client", lambda url: client)
+
+    code = run.main(["--path", "qdrant-copy"])
+
+    assert code == 0
+    assert "qdrant_copy: indexed=1 skipped=0 errors=0" in capsys.readouterr().out
+    assert len([point for call in client.upserts for point in call["points"]]) == 1
+    assert client.closed is True

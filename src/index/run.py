@@ -3,8 +3,11 @@
 ``python -m src.index.run --path fallback`` reads versions from Postgres through
 a :class:`VersionSource`, embeds them with the configured encoder and writes
 ``device_versions.embedding``.  ``--path target`` upserts the same chunks into
-Qdrant.  Any failure lands in :class:`~src.contracts.IndexReport` and makes the
-command exit with status 1; nothing is skipped silently.
+Qdrant.  ``--path qdrant-dense`` embeds densely into the dense collection, and
+``--path qdrant-copy`` copies the vectors already stored in Postgres into that
+collection without calling the encoder.  Any failure lands in
+:class:`~src.contracts.IndexReport` and makes the command exit with status 1;
+nothing is skipped silently.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from uuid import NAMESPACE_URL, uuid5
 from src.config import get_settings
 from src.contracts import DeviceVersion, IndexReport, ModelFormatError
 from src.index.chunk import Chunk
-from src.index.embed import embed_chunks, get_encoder
+from src.index.embed import EmbeddedChunk, embed_chunks, get_encoder
 from src.index.pgvector import embedding_dimension, update_embedding
 from src.index.qdrant import (
     ALIAS_NAME,
@@ -36,6 +39,37 @@ from src.index.qdrant import (
 )
 
 DEFAULT_BATCH_SIZE = 32
+
+# The copy path reads the stored vectors itself instead of going through
+# PostgresVersionSource: it needs four extra columns from device_versions
+# and must filter out rows that never got an embedding.
+QDRANT_COPY_SQL = """
+    SELECT d.id,
+           d.parent_id,
+           dv.norm_version_id,
+           d.norm_id,
+           d.artigo_id,
+           d.tipo,
+           d.rotulo,
+           d.caminho,
+           dv.texto_literal,
+           dv.contexto,
+           dv.citacao,
+           dv.vigencia_status,
+           dv.vigencia_inicio,
+           dv.vigencia_fim,
+           dv.search_text,
+           dv.qdrant_point_id,
+           dv.content_hash,
+           dv.embedding::text,
+           dv.embedding_model,
+           dv.embedding_model_revision,
+           dv.embedding_text_hash
+    FROM devices d
+    JOIN device_versions dv ON dv.device_id = d.id
+    WHERE dv.embedding IS NOT NULL
+    ORDER BY d.norm_id, dv.norm_version_id, d.ordem
+"""
 
 
 @runtime_checkable
@@ -290,14 +324,144 @@ def index_qdrant_dense(
     return report
 
 
+def index_qdrant_copy(
+    conn: Any,
+    *,
+    client: Any | None = None,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    collection_name: str = DENSE_COLLECTION_PHYSICAL_NAME,
+    alias_name: str | None = DENSE_ALIAS,
+) -> IndexReport:
+    """Copy the vectors already stored in Postgres into Qdrant.
+
+    No encoder is built or called: the stored vectors were already paid for,
+    and re-embedding them would add cost and variance.  Every row is parsed
+    and checked against the declared column width before the first upsert, so
+    a dimension mismatch leaves the collection untouched instead of half
+    filled.
+    """
+
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+
+    report = IndexReport(
+        path="qdrant_copy",
+        indexed=0,
+        skipped=0,
+        errors=[],
+        model="",
+        model_revision=None,
+    )
+
+    try:
+        declared = embedding_dimension(conn)
+    except Exception:
+        # An unreadable catalog must not hide the per-vector check below.
+        declared = None
+
+    with conn.cursor() as cur:
+        cur.execute(QDRANT_COPY_SQL)
+        rows = cur.fetchall()
+
+    entries: list[EmbeddedChunk] = []
+    sizes: set[int] = set()
+    for index, row in enumerate(rows):
+        try:
+            chunk = _chunk_from_row(row)
+        except Exception as exc:
+            report.skipped += 1
+            report.errors.append(f"row {index}: invalid version row: {exc}")
+            continue
+        try:
+            embedding = _row_embedding(row)
+        except (TypeError, ValueError) as exc:
+            report.skipped += 1
+            report.errors.append(
+                f"{chunk.device_id}@{chunk.norm_version_id}: unreadable embedding: {exc}"
+            )
+            continue
+        if embedding is None:
+            report.skipped += 1
+            continue
+        sizes.add(len(embedding))
+        entries.append(
+            EmbeddedChunk(
+                chunk=chunk,
+                embedding=embedding,
+                model=_row_text(row, _EMBEDDING_MODEL_COLUMN),
+                revision=_row_text(row, _EMBEDDING_REVISION_COLUMN),
+                text_hash=_row_text(row, _EMBEDDING_TEXT_HASH_COLUMN),
+            )
+        )
+
+    if not entries:
+        return report
+
+    size = declared if declared is not None else len(entries[0].embedding)
+    offenders = [len(entry.embedding) for entry in entries if len(entry.embedding) != size]
+    if offenders:
+        if declared is not None:
+            report.errors.append(
+                "embedding dimension mismatch: device_versions.embedding is "
+                f"vector({declared}) but {len(offenders)} of {len(entries)} stored "
+                f"vectors have {sorted(set(offenders))} dimensions; nothing was upserted"
+            )
+        else:
+            report.errors.append(
+                "stored embedding dimensions are inconsistent: "
+                f"{sorted(sizes)}; nothing was upserted"
+            )
+        report.skipped += len(entries)
+        return report
+
+    report.model = next((entry.model for entry in entries if entry.model), "")
+    report.model_revision = next((entry.revision for entry in entries if entry.revision), None)
+
+    if client is None:
+        client = make_client(get_settings().qdrant_url)
+
+    target = alias_name or collection_name
+    try:
+        target = ensure_dense_collection(
+            client,
+            size=size,
+            collection_name=collection_name,
+            alias_name=alias_name,
+        )
+    except Exception as exc:
+        report.errors.append(f"ensure dense collection failed: {exc}")
+        report.skipped += len(entries)
+        return report
+
+    for start in range(0, len(entries), batch_size):
+        batch = entries[start : start + batch_size]
+        try:
+            upsert_dense_chunks(
+                client,
+                batch,
+                collection_name=target,
+                batch_size=batch_size,
+            )
+        except Exception as exc:
+            report.errors.append(f"upsert failed for batch starting at {start}: {exc}")
+            report.skipped += len(batch)
+        else:
+            report.indexed += len(batch)
+
+    return report
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.index.run",
-        description="Index legal devices into pgvector, Qdrant late, or Qdrant dense.",
+        description=(
+            "Index legal devices into pgvector, Qdrant late or dense, or copy "
+            "stored vectors into Qdrant dense."
+        ),
     )
     parser.add_argument(
         "--path",
-        choices=["fallback", "target", "qdrant-dense"],
+        choices=["fallback", "target", "qdrant-dense", "qdrant-copy"],
         required=True,
     )
     parser.add_argument("--source", help="restrict to a norm/source id")
@@ -316,30 +480,40 @@ def main(argv: list[str] | None = None) -> int:
         settings = get_settings()
         database_url = args.database_url or settings.database_url
         conn = _connect(database_url)
-        source = PostgresVersionSource(conn)
-        versions = source.fetch_versions(source=args.source)
-
-        if args.path == "fallback":
-            report = index_fallback(
-                versions,
-                conn=conn,
-                batch_size=args.batch_size,
-                commit=True,
-            )
-        elif args.path == "qdrant-dense":
+        if args.path == "qdrant-copy":
+            # The copy path runs its own SQL over device_versions; fetching the
+            # full textual corpus first would load ~10k rows only to drop them.
             client = make_client(args.qdrant_url or settings.qdrant_url)
-            report = index_qdrant_dense(
-                versions,
+            report = index_qdrant_copy(
+                conn,
                 client=client,
                 batch_size=args.batch_size,
             )
         else:
-            client = make_client(args.qdrant_url or settings.qdrant_url)
-            report = index_target(
-                versions,
-                client=client,
-                batch_size=args.batch_size,
-            )
+            source = PostgresVersionSource(conn)
+            versions = source.fetch_versions(source=args.source)
+
+            if args.path == "fallback":
+                report = index_fallback(
+                    versions,
+                    conn=conn,
+                    batch_size=args.batch_size,
+                    commit=True,
+                )
+            elif args.path == "qdrant-dense":
+                client = make_client(args.qdrant_url or settings.qdrant_url)
+                report = index_qdrant_dense(
+                    versions,
+                    client=client,
+                    batch_size=args.batch_size,
+                )
+            else:
+                client = make_client(args.qdrant_url or settings.qdrant_url)
+                report = index_target(
+                    versions,
+                    client=client,
+                    batch_size=args.batch_size,
+                )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -448,6 +622,37 @@ def _chunk_from_row(row: Any) -> Chunk:
         content_hash=row[16],
         texto_indexacao=row[9] + "\n" + row[8],
     )
+
+
+# Column positions in QDRANT_COPY_SQL: the 17 chunk columns come first, in the
+# order _chunk_from_row expects, then the four stored-embedding columns.
+_EMBEDDING_COLUMN = 17
+_EMBEDDING_MODEL_COLUMN = 18
+_EMBEDDING_REVISION_COLUMN = 19
+_EMBEDDING_TEXT_HASH_COLUMN = 20
+
+
+def _row_embedding(row: Any) -> list[float] | None:
+    """Decode the stored vector, in pgvector text form or already decoded."""
+
+    raw = row[_EMBEDDING_COLUMN]
+    if raw is None:
+        return None
+    if isinstance(raw, (bytes, bytearray, memoryview)):
+        raw = bytes(raw).decode("utf-8")
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        if text.startswith("[") and text.endswith("]"):
+            text = text[1:-1]
+        return [float(value) for value in text.split(",")]
+    return [float(value) for value in raw]
+
+
+def _row_text(row: Any, index: int) -> str:
+    value = row[index]
+    return "" if value is None else str(value)
 
 
 def _late_vectors(encoder: Any, text: str) -> list[list[float]]:
