@@ -91,6 +91,11 @@ muda o resultado — quem quiser outra profundidade passa `per_search_limit`.
 O caminho `target` não usa o campo (segue em `TARGET_BM25_LIMIT = 100`) — o
 ganho é do caminho híbrido.
 
+O pgvector não entrega o `LIMIT` sozinho: a varredura HNSW para em `hnsw.ef_search`
+(default 40) e `dense_search(limit=200)` devolvia ~38 linhas. Desde o E5.1c a busca
+densa eleva o GUC a `max(40, min(limit, 1000))`; medido nas 110 respondíveis, isso
+não muda o recall@10 (0,6470) mas corrige o pool (denso@50 0,90 → 0,9273).
+
 Revalidar com o stack de pé e o índice real:
 
 ```powershell

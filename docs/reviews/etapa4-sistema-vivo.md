@@ -97,6 +97,13 @@ já vinham truncados em 50) e **o teto por artigo não é o gargalo**. McNemar e
 p = 0,0625 (5 discordantes), então a afirmação é "IC da média exclui zero; o teste de sinais é
 limítrofe com n=55" — não "p < 0,05".
 
+> **Errata da Etapa 5 (E5.1b).** Este sweep passa `max_candidates=depth` em cada braço; a
+> produção mantém 150. Rodando o pipeline de produção (depth 200 × 150 candidatos) nas 110
+> respondíveis das 150 perguntas, o ganho é **+2,58 pp** (0,6470 vs 0,6212; IC95 [+0,76; +4,85];
+> McNemar p = 0,03125), e não os +5,45 pp acima: parte do efeito medido aqui era o teto do pool,
+> não a profundidade. O default 200 adotado se sustenta pelo número de produção; ver
+> [etapa5-producao.md](etapa5-producao.md).
+
 ## 5. A expansão determinística é load-bearing
 
 Mesma coorte de 110 respondíveis, com `QUERY_EXPANSION` ligada e desligada, pareado:
