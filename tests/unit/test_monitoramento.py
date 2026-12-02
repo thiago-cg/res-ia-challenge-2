@@ -29,7 +29,7 @@ def _multi_ok() -> MultiAgentPipeline:
 
 def _app(pipeline: Any, settings: Settings | None = None) -> TestClient:
     app = create_app(
-        settings=settings or Settings(),
+        settings=settings or Settings(_env_file=None),
         pipeline=pipeline,
         source_repo=FakeRepo(),
         health_probe=StaticProbe(
@@ -188,7 +188,7 @@ def test_foto_completa_registra_a_visao() -> None:
 
 
 def test_monitoramento_exige_token_quando_configurado() -> None:
-    client = _app(_multi_ok(), Settings(monitor_token="segredo"))
+    client = _app(_multi_ok(), Settings(_env_file=None, monitor_token="segredo"))
 
     assert client.get("/monitoramento").status_code == 401
     assert client.get("/monitoramento", headers={"X-Monitor-Token": "errado"}).status_code == 401
@@ -288,7 +288,7 @@ def test_health_nao_degrada_por_qdrant_fora_do_caminho_configurado() -> None:
     from src.api.main import SettingsHealthProbe
 
     probe = SettingsHealthProbe(
-        Settings(retrieval_path="fallback", dense_backend="pgvector"),
+        Settings(_env_file=None, retrieval_path="fallback", dense_backend="pgvector"),
         database_check=lambda: ("ok", "3", None),
     )
     snap = probe.snapshot()
