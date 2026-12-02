@@ -82,6 +82,8 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             try:
                 response = await call_next(request)
             except Exception as exc:
+                _monitor_http(request, 500, _elapsed_ms(start))
+                _monitor_error(request, type(exc).__name__)
                 _LOGGER.exception(
                     "http.access: %s",
                     redact_exception(exc),
@@ -96,15 +98,45 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                 )
                 raise
             response.headers[REQUEST_ID_HEADER] = request_id
+            duration = _elapsed_ms(start)
+            _monitor_http(request, response.status_code, duration)
             log_event(
                 "http.access",
                 method=request.method,
                 path=request.url.path,
                 status=response.status_code,
-                duration_ms=_elapsed_ms(start),
+                duration_ms=duration,
                 request_id=request_id,
             )
             return response
+
+
+def route_label(request: Request) -> str:
+    """Rota pelo molde (``/sources/{device_id:path}``), não pelo caminho concreto.
+
+    Agrupa as métricas sem criar uma série por ``device_id`` e sem expor identificadores
+    de conversa que aparecem no caminho de ``/api/v1``.
+    """
+
+    route = request.scope.get("route")
+    template = getattr(route, "path", None)
+    if isinstance(template, str) and template:
+        return f"{request.method} {template}"
+    if request.url.path.startswith("/app/") or request.url.path == "/app":
+        return f"{request.method} /app/* (interface)"
+    return f"{request.method} (sem rota)"
+
+
+def _monitor_http(request: Request, status: int, duration_ms: float) -> None:
+    monitor = getattr(request.app.state, "monitor", None)
+    if monitor is not None:
+        monitor.registrar_http(route_label(request), status, duration_ms)
+
+
+def _monitor_error(request: Request, error_type: str) -> None:
+    monitor = getattr(request.app.state, "monitor", None)
+    if monitor is not None:
+        monitor.registrar_erro(route_label(request), error_type)
 
 
 def install_error_handlers(app: FastAPI) -> None:

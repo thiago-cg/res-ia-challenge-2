@@ -1,6 +1,7 @@
 /**
  * Cliente HTTP da API do projeto.
  * Mesmo contrato usado pelo Streamlit: POST /chat e GET /health; POST /chat/imagem para fotos.
+ * As duas rotas de conversa pedem `trace: true`: a tela mostra a trilha dos agentes.
  */
 
 export class ErroApi extends Error {
@@ -49,7 +50,7 @@ export function criarCliente(base) {
     },
 
     async conversar({ sessao, mensagem, fatos, tempoLimite = 60000 }) {
-      const corpo = { session_id: sessao, message: mensagem };
+      const corpo = { session_id: sessao, message: mensagem, trace: true };
       if (fatos && Object.keys(fatos).length) corpo.facts = fatos;
 
       const resposta = await comTempoLimite(
@@ -77,7 +78,12 @@ export function criarCliente(base) {
      * anexo.js. Erros de arquivo (413, 415, 422) trazem a mensagem do servidor para a tela.
      */
     async conversarComImagem({ sessao, mensagem, imagem, fatos, tempoLimite = 90000 }) {
-      const corpo = { session_id: sessao, imagem_base64: imagem, message: mensagem || "" };
+      const corpo = {
+        session_id: sessao,
+        imagem_base64: imagem,
+        message: mensagem || "",
+        trace: true,
+      };
       if (fatos && Object.keys(fatos).length) corpo.facts = fatos;
 
       const resposta = await comTempoLimite(

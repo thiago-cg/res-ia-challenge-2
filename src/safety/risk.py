@@ -94,6 +94,17 @@ _IMMINENT: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = tuple(
                 r"meu filho esta sendo agredido",
             ),
         ),
+        (
+            # Pedido de socorro e agressor presente: achados da Semana 5 ("socorro, ele está
+            # aqui", "ele está aqui agora me ameaçando"). "Pronto-socorro" e "primeiros
+            # socorros" falam de atendimento de saúde, não de perigo agora.
+            "pedido_de_socorro",
+            (
+                r"(?<!pronto )(?<!pronto-)\bsocorro\b",
+                r"\b(ele|o agressor|meu ex|meu marido|meu companheiro|meu namorado)"
+                r" (esta|ta) (aqui|na porta|no portao|la fora|dentro de casa)\b",
+            ),
+        ),
     )
 )
 
@@ -114,7 +125,10 @@ _PAST: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = tuple(
 _HABITUAL: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = tuple(
     (category, tuple(re.compile(pattern) for pattern in patterns))
     for category, patterns in (
-        ("ameaca_de_morte", (r"fica me ameacando", r"ameacando (me|minha|meu)")),
+        (
+            "ameaca_de_morte",
+            (r"fica me ameacando", r"ameacando (me|minha|meu)", r"\bme ameacando\b"),
+        ),
         ("perseguicao", (r"me perseguindo", r"me seguindo")),
     )
 )

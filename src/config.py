@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: str = ""
     log_level: str = "INFO"
+    #: Protege GET /monitoramento. Vazio: aberto (uso local). Em implantação, defina um valor
+    #: e envie no cabeçalho X-Monitor-Token.
+    monitor_token: str = ""
 
     # Multiagente durável (docs/12 §21.9). Desligado por padrão: o caminho legado /chat continua
     # sendo o padrão até a UI ser migrada (T11).

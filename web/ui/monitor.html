@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Zelia · Monitoramento</title>
+  <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles/fonts.css">
+  <link rel="stylesheet" href="styles/tokens.css">
+  <style>
+    body { margin: 0; background: var(--cor-fundo); color: var(--cor-texto); font-family: var(--fonte-texto); }
+    main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 48px; }
+    h1 { font-family: var(--fonte-editorial); font-weight: 500; font-size: 30px; margin: 0 0 4px; }
+    h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+    .sub { color: var(--cor-texto-suave); margin: 0 0 22px; font-size: 14px; }
+    .grade { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-bottom: 18px; }
+    .cartao { background: var(--cor-superficie); border: 1px solid var(--cor-borda); border-radius: 14px; padding: 14px 16px; }
+    .numero { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .rotulo { font-size: 12.5px; color: var(--cor-texto-suave); }
+    .duas { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); margin-bottom: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--cor-divisor); vertical-align: top; }
+    th { font-weight: 600; color: var(--cor-texto-suave); font-size: 12.5px; }
+    td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .selo { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: var(--cor-neutro-fundo); }
+    .selo--resposta { background: var(--cor-sucesso-fundo); color: var(--cor-sucesso); }
+    .selo--emergencia { background: var(--zelia-azul-claro); color: var(--zelia-azul-escuro); }
+    .selo--abstencao { background: var(--cor-atencao-fundo); color: var(--cor-atencao); }
+    .estado { font-size: 13px; color: var(--cor-texto-suave); }
+    .erro { color: var(--cor-panico); }
+    code { font-size: 12.5px; }
+    form { display: none; gap: 8px; margin-bottom: 16px; }
+    form.visivel { display: flex; }
+    input { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--cor-borda-forte); }
+    button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 0; background: var(--cor-acao); color: var(--cor-acao-texto); cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Monitoramento</h1>
+    <p class="sub">Atendimentos, agentes, latência e falhas desde que o servidor subiu. Nenhum texto de conversa aparece aqui. <span class="estado" id="estado">Carregando…</span></p>
+
+    <form id="form-token">
+      <label for="token" class="rotulo">Token de monitoramento</label>
+      <input id="token" type="password" autocomplete="off">
+      <button type="submit">Entrar</button>
+    </form>
+
+    <section class="grade" id="kpis"></section>
+
+    <section class="duas">
+      <div class="cartao"><h2>Desfechos</h2><table id="desfechos"></table></div>
+      <div class="cartao"><h2>Agentes</h2><table id="agentes"></table></div>
+    </section>
+    <section class="duas">
+      <div class="cartao"><h2>Rotas HTTP</h2><table id="rotas"></table></div>
+      <div class="cartao"><h2>Falhas registradas</h2><table id="erros"></table><h2 style="margin-top:16px">Componentes ativos</h2><table id="config"></table></div>
+    </section>
+    <section class="cartao"><h2>Últimos atendimentos</h2><table id="recentes"></table></section>
+  </main>
+  <script type="module" src="scripts/monitor.js"></script>
+</body>
+</html>

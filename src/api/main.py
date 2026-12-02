@@ -13,15 +13,17 @@ uvicorn's access log would record query strings.
 from __future__ import annotations
 
 import logging
+import secrets
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -69,7 +71,8 @@ from src.generate.verify import verify
 from src.index.embed import Encoder, get_encoder
 from src.index.pgvector import dense_search, fts_search
 from src.index.qdrant import QdrantDenseSearcher
-from src.obs.logging import configure_logging
+from src.obs.logging import configure_logging, log_file_path
+from src.obs.monitor import Monitor, desfecho
 from src.retrieve.citations import CitationCatalog
 from src.retrieve.expand import artigo_id
 from src.retrieve.hybrid import DenseSearcher, FtsSearcher, QdrantSearcher
@@ -93,6 +96,45 @@ logger = logging.getLogger(__name__)
 
 _VERSION_QUERY = Query(default=None, gt=0)
 _DATE_QUERY = Query(default=None, alias="date")
+_MONITOR_TOKEN_HEADER = Header(default=None)
+
+
+def _registrar(
+    http_request: Request,
+    rota: str,
+    request_id: str,
+    trilha: Sequence[Mapping[str, Any]],
+    response: ChatResponse,
+    inicio: float,
+) -> None:
+    """Entrega um atendimento concluído ao monitoramento (só rótulos, tempos e contagens)."""
+
+    http_request.app.state.monitor.registrar_atendimento(
+        rota=rota,
+        request_id=request_id,
+        etapas=trilha,
+        resultado=desfecho(
+            emergencia=response.emergencia,
+            abstencao=response.abstencao,
+            motivo=response.motivo_abstencao,
+        ),
+        citacoes=len(response.citacoes),
+        duracao_ms=(perf_counter() - inicio) * 1000.0,
+    )
+
+
+def _configuracao_publica(settings: Settings) -> dict[str, Any]:
+    """Componentes ativos, sem chaves nem URLs com senha."""
+
+    return {
+        "retrieval_path": settings.retrieval_path,
+        "dense_backend": settings.dense_backend,
+        "embedding_provider": settings.embedding_provider,
+        "llm_provider": settings.llm_provider,
+        "multiagente": bool(settings.multiagent),
+        "vision_provider": settings.vision_provider,
+        "log_file": bool(log_file_path()),
+    }
 
 
 @dataclass(frozen=True)
@@ -138,10 +180,14 @@ def health_status(
     last_ingest: str | None = None,
     data_atualizacao_base: str | None = None,
 ) -> dict[str, Any]:
-    """Never report ``ok`` when a dependency is unreachable."""
+    """Never report ``ok`` when a dependency is unreachable.
+
+    ``qdrant="nao_usado"`` means the configured path does not touch Qdrant
+    (``RETRIEVAL_PATH=fallback`` with ``DENSE_BACKEND=pgvector``), so it cannot degrade.
+    """
 
     return {
-        "status": "ok" if database == "ok" and qdrant == "ok" else "degraded",
+        "status": "ok" if database == "ok" and qdrant in ("ok", QDRANT_NAO_USADO) else "degraded",
         "database": database,
         "qdrant": qdrant,
         "index_version": index_version,
@@ -305,6 +351,15 @@ class PgFtsSearcher:
             return list(fts_search(conn, query, limit=limit, data_fato=data_fato))
 
 
+QDRANT_NAO_USADO = "nao_usado"
+
+
+def _usa_qdrant(settings: Settings) -> bool:
+    """Qdrant só entra no caminho alvo ou no denso em Qdrant."""
+
+    return settings.retrieval_path == "target" or settings.dense_backend == "qdrant"
+
+
 class SettingsHealthProbe:
     """Default probe; every dependency is checked and reported honestly."""
 
@@ -349,6 +404,8 @@ class SettingsHealthProbe:
         )
 
     def _check_qdrant(self) -> str:
+        if not _usa_qdrant(self.settings):
+            return QDRANT_NAO_USADO
         try:
             import httpx
 
@@ -974,6 +1031,7 @@ def create_app(
     )
     app.state.health_probe = probe
     app.state.data_atualizacao_base = data_atualizacao_base
+    app.state.monitor = Monitor()
 
     install_error_handlers(app)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -982,6 +1040,7 @@ def create_app(
     @app.post("/chat", response_model=ChatResponse)
     def chat(payload: ChatRequest, http_request: Request) -> ChatResponse:
         request_id = getattr(http_request.state, "request_id", None) or uuid4().hex
+        inicio = perf_counter()
         logger.info(
             "chat_request request_id=%s session_id=%s",
             request_id,
@@ -993,8 +1052,9 @@ def create_app(
                 emergencia=True,
                 data_atualizacao_base=http_request.app.state.data_atualizacao_base,
             )
+            trilha = _emergency_trace(payload.message)
             if payload.trace:
-                response.trace = _emergency_trace(payload.message)
+                response.trace = trilha
             logger.info(
                 "chat_response request_id=%s abstencao=%s emergencia=%s citacoes=%d",
                 request_id,
@@ -1002,12 +1062,15 @@ def create_app(
                 response.emergencia,
                 len(response.citacoes),
             )
+            _registrar(http_request, "/chat", request_id, trilha, response, inicio)
             return response
 
-        trail: list[dict] | None = None
+        # A trilha é sempre calculada (custa o mesmo): vai para o monitoramento e,
+        # se o cliente pediu, também para a resposta.
+        trail: list[dict] = []
         try:
             traced = getattr(http_request.app.state.pipeline, "answer_traced", None)
-            if payload.trace and callable(traced):
+            if callable(traced):
                 outcome = traced(payload.message, payload.query_facts())
                 result = outcome.result
                 trail = outcome.trace.to_list()
@@ -1018,6 +1081,7 @@ def create_app(
                 )
         except Exception as exc:
             logger.error("chat_failure request_id=%s error=%s", request_id, type(exc).__name__)
+            http_request.app.state.monitor.registrar_erro("/chat", type(exc).__name__)
             raise HTTPException(
                 status_code=500,
                 detail="Não foi possível processar a solicitação agora.",
@@ -1033,7 +1097,8 @@ def create_app(
             emergencia=result.emergencia,
             data_atualizacao_base=data_atualizacao,
         )
-        response.trace = trail
+        if payload.trace:
+            response.trace = trail
         logger.info(
             "chat_response request_id=%s abstencao=%s emergencia=%s citacoes=%d",
             request_id,
@@ -1041,6 +1106,7 @@ def create_app(
             response.emergencia,
             len(response.citacoes),
         )
+        _registrar(http_request, "/chat", request_id, trail, response, inicio)
         return response
 
     @app.post("/chat/imagem", response_model=ChatResponse)
@@ -1048,10 +1114,14 @@ def create_app(
         """Pergunta sobre a foto de um documento. A foto não é guardada nem registrada em log."""
 
         request_id = getattr(http_request.state, "request_id", None) or uuid4().hex
+        inicio = perf_counter()
         try:
             imagem = decodificar_base64(payload.imagem_base64)
             mime = validar_imagem(imagem)
         except ImagemInvalida as exc:
+            http_request.app.state.monitor.registrar_erro(
+                "/chat/imagem", f"imagem_recusada_{exc.status}"
+            )
             raise HTTPException(status_code=exc.status, detail=exc.mensagem) from None
         logger.info(
             "chat_imagem_request request_id=%s session_id=%s mime=%s bytes=%d",
@@ -1069,6 +1139,7 @@ def create_app(
             logger.error(
                 "chat_imagem_failure request_id=%s error=%s", request_id, type(exc).__name__
             )
+            http_request.app.state.monitor.registrar_erro("/chat/imagem", type(exc).__name__)
             raise HTTPException(
                 status_code=500,
                 detail="Não foi possível processar a imagem agora.",
@@ -1099,7 +1170,28 @@ def create_app(
             response.motivo_abstencao,
             len(response.citacoes),
         )
+        trilha = outcome.trace.to_list()
+        if response.emergencia and not trilha:
+            # Emergência decidida na borda (LazyChatPipeline): só a Segurança rodou.
+            trilha = _emergency_trace(payload.message)
+        _registrar(http_request, "/chat/imagem", request_id, trilha, response, inicio)
         return response
+
+    @app.get("/monitoramento")
+    def monitoramento(
+        http_request: Request, x_monitor_token: str | None = _MONITOR_TOKEN_HEADER
+    ) -> dict[str, Any]:
+        """Métricas agregadas e últimos atendimentos. Nunca contém texto de conversa."""
+
+        token = settings.monitor_token
+        if token and not secrets.compare_digest(x_monitor_token or "", token):
+            raise HTTPException(status_code=401, detail="Token de monitoramento inválido.")
+        snapshot = http_request.app.state.monitor.snapshot()
+        snapshot["configuracao"] = {
+            **_configuracao_publica(settings),
+            **getattr(http_request.app.state, "configuracao_extra", {}),
+        }
+        return snapshot
 
     @app.post("/services/nearby", response_model=NearbyResponse)
     def services_nearby(payload: NearbyRequest, http_request: Request) -> NearbyResponse:
@@ -1211,7 +1303,10 @@ def _conectar_settings(settings: Settings):
     """Fábrica de conexão usada pelas rotas v1 (uma conexão por request)."""
 
     def _conectar():
-        return _open_connection(settings.database_url)
+        # Conexão com linhas em tupla: src/services/conversations.py e runs.py escolhem
+        # dict_row por cursor quando precisam e leem row[0] no resto. Com dict_row na
+        # conexão inteira, autenticar() quebrava com KeyError: 0 e todo /api/v1 virava 500.
+        return _open_plain_connection(settings.database_url)
 
     return _conectar
 
@@ -1344,6 +1439,14 @@ def _flat_vector(value: Any) -> list[float]:
     if isinstance(first, (list, tuple)):
         value = first
     return [float(item) for item in value]
+
+
+@contextmanager
+def _open_plain_connection(database_url: str) -> Iterator[Any]:
+    import psycopg
+
+    with psycopg.connect(database_url, connect_timeout=3) as conn:
+        yield conn
 
 
 @contextmanager

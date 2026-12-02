@@ -18,6 +18,28 @@ para atendimento humano quando necessário.
 jurídica humana estão **PENDENTES**. Veja [Estado atual](#estado-atual-honesto)
 antes de usar qualquer número deste repositório.
 
+## Aplicação completa (Semana 6)
+
+Interface, API, RAG, banco vetorial, LLM, agentes (com a Visão), monitoramento e tratamento
+de erros numa aplicação só. Arquitetura, execução, implantação e evidências:
+[docs/14-aplicacao-end-to-end.md](docs/14-aplicacao-end-to-end.md).
+
+```bash
+# Sem chave de API (Postgres real, LLM e leitura de foto simulados)
+docker compose up -d db
+uv run python scripts/preparar_demo_offline.py
+uv run uvicorn src.api.offline:app --no-access-log
+
+# Implantação (db + api), com o .env preenchido
+docker compose up -d --build
+
+# Jornada completa contra o servidor no ar, com relatório
+uv run python scripts/demo_e2e.py --saida evidencias-e2e.md
+```
+
+Interface em `http://localhost:8000/app/`, painel de monitoramento em
+`http://localhost:8000/app/monitor.html`.
+
 ## O que é
 
 - Um assistente que **explica direitos, prazos e caminhos** com base em textos
@@ -50,7 +72,7 @@ antes de usar qualquer número deste repositório.
 | Revisão jurídica | **PENDENTE**. Nenhuma advogada, defensora ou pessoa da rede de atendimento revisou prompt, textos ou respostas. Não há parecer. |
 | Modelos locais | Os artefatos locais são **GGUF** (llama.cpp). O caminho alvo precisa de **safetensors**. GGUF levanta `ModelFormatError`; o fallback é o padrão. |
 | Docker/Postgres/Qdrant | `docker-compose.yml` e CI existem. Nesta rodada Postgres 16 (porta 63647) e Qdrant v1.15.3 (6333) rodaram ao vivo, com 4.959 versões de dispositivo indexadas em `devices_qdrant_dense_current` (4096d, cosseno, float16). Testes que exigem `TEST_DATABASE_URL` continuam fora da suíte padrão. |
-| Observabilidade | Módulos de log estruturado e middleware existem, com testes. `create_app` instala `RequestContextMiddleware` e `SecurityHeadersMiddleware`; não houve execução ponta a ponta ao vivo neste ambiente. |
+| Observabilidade | Log JSON com `request_id`, um evento por etapa dos agentes e um por atendimento; sink em arquivo com retenção (`LOG_FILE`); `GET /monitoramento` e painel `/app/monitor.html`. Executado ponta a ponta com Postgres real em 02/12/2026 (modo offline); ver `docs/14`. |
 | LLM | Padrão `LLM_PROVIDER=mock`. `openrouter` foi executado ao vivo nesta rodada com `deepseek/deepseek-v4.1-flash-1017`, provedor fixado em `deepinfra/fp8` (`OPENROUTER_PROVIDER_ONLY`), e produziu as métricas de geração, citação e fidelidade. |
 
 ## Arquitetura e fluxo
@@ -380,6 +402,8 @@ código quando a variável não existe.
 | `LOG_LEVEL` | `INFO` | Nível do logger. |
 | `LOG_QUESTION_TEXT` | `false` | Se `true`, permite logar texto de pergunta **com PII redigida**. Padrão: descartar. |
 | `LOG_RETENTION_DAYS` | `7` | Retenção de logs; `0` significa sem persistência. Lido do ambiente do processo, não do `.env` por `src.obs.logging`. |
+| `LOG_FILE` | vazio | Sink em arquivo (JSON por linha, girado à meia-noite, guarda `LOG_RETENTION_DAYS` arquivos). Lido do ambiente do processo; no Docker vem do `.env`. |
+| `MONITOR_TOKEN` | vazio | Exige `X-Monitor-Token` em `GET /monitoramento`. Vazio deixa aberto (uso local). |
 
 Observações de configuração:
 
@@ -440,8 +464,7 @@ permanecem **PENDENTES**. Os números de `docs/08` são metas, não resultados.
   prompt e corpo nos logs. Com opt-in, `redact_pii` ainda substitui CPF,
   telefone, e-mail e CEP.
 - **Retenção:** `LOG_RETENTION_DAYS=7` por padrão; `0` significa não persistir.
-  Ainda não há sink de arquivo/banco: a retenção é uma obrigação contratual para
-  quem criar um sink.
+  O sink em arquivo (`LOG_FILE`) gira à meia-noite e apaga o que passa da janela.
 - **APIs externas:** só com contrato de retenção zero, sem treinamento com os
   dados, jurisdição compatível, minimização da pergunta e trilha de auditoria.
    Caso contrário, embedder e LLM devem rodar localmente. Neste branch, o LLM
@@ -458,8 +481,8 @@ permanecem **PENDENTES**. Os números de `docs/08` são metas, não resultados.
   escolha da pessoa, na Pasta segura do próprio aparelho, criptografada e com
   SHA-256 da imagem no relatório. Demonstração: `uv run python scripts/demo_visao.py`.
 - **Observabilidade:** `create_app` instala `RequestContextMiddleware` e
-  `SecurityHeadersMiddleware`; `X-Request-ID` é propagado e há teste de API.
-  Ainda não há sink de retenção de logs nem execução ao vivo aqui.
+  `SecurityHeadersMiddleware`; `X-Request-ID` é propagado e é o mesmo `request_id` dos
+  eventos de log. O monitoramento só guarda rótulos, tempos e contagens, nunca texto.
 
 ## Backup e restauração
 
@@ -505,13 +528,11 @@ Limitações atuais:
   vivo (`scripts/check_openrouter.py` / `pytest -m integration`) não foi
   executado neste ambiente; não há métricas com OpenRouter. O caminho alvo
   continua indisponível no OpenRouter (sem modelo multivector `pplx-v2-late`).
-- Middlewares de request ID/segurança estão ligados em `create_app`, mas não
-  houve validação em execução ao vivo.
 - Nenhuma revisão jurídica humana; nenhum gate G4/G6.
 
 Próximos passos, na ordem:
 
-1. Criar um sink de retenção de logs e validar `X-Request-ID` em execução ao vivo.
+1. Rodar `scripts/demo_e2e.py` contra a aplicação com OpenRouter e anexar o relatório.
 2. Rodar um smoke de ingestão real (`--stage all`) → índice com Postgres vivo.
 3. Conseguir checkpoints safetensors e executar o smoke 9B/0.6B (G5).
 4. Rodar as 150 perguntas com `build_eval_pipeline` contra Postgres/Qdrant.

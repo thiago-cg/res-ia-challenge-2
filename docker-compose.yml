@@ -1,5 +1,10 @@
-# Fallback path (no GPU): docker compose up -d db
-# Target path (Postgres + Qdrant): docker compose --profile target up -d
+# Aplicação completa (banco + API + interface):  docker compose up -d --build
+#   interface:      http://localhost:8000/app/
+#   monitoramento:  http://localhost:8000/app/monitor.html
+#   API (OpenAPI):  http://localhost:8000/docs
+# Só o banco (desenvolvimento com uv):           docker compose up -d db
+# Com Qdrant (DENSE_BACKEND=qdrant):             docker compose --profile target up -d --build
+# Worker do fluxo durável (MULTIAGENT_ENABLED):  docker compose --profile duravel up -d --build
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -17,6 +22,41 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Dentro da rede do compose o banco é "db", não "localhost".
+      DATABASE_URL: postgresql://app:app@db:5432/violencia
+      QDRANT_URL: http://qdrant:6333
+      LOG_FILE: /app/logs/zelia.jsonl
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      - applogs:/app/logs
+    restart: unless-stopped
+
+  worker:
+    build: .
+    profiles: [duravel]
+    command: ["python", "-m", "src.worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://app:app@db:5432/violencia
+      QDRANT_URL: http://qdrant:6333
+      SKIP_MIGRATIONS: "1"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
   qdrant:
     image: qdrant/qdrant:v1.15.3
     profiles: [target]
@@ -29,3 +69,4 @@ services:
 volumes:
   pgdata:
   qdrant_data:
+  applogs:

@@ -3,8 +3,9 @@
 Logs must identify a request through ``request_id``/``session_id`` instead of
 user text. Question text is dropped unless ``LOG_QUESTION_TEXT=true`` and, even
 then, PII is redacted. ``LOG_RETENTION_DAYS`` defaults to 7; ``0`` means no
-persistence. Any file or database sink must honor :func:`retention_days`; this
-module only writes to stderr and never writes question text on its own.
+persistence. The optional file sink (``LOG_FILE``) honors :func:`retention_days`
+by rotating daily and keeping that many old files; this module never writes
+question text on its own.
 """
 
 from __future__ import annotations
@@ -18,11 +19,14 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from logging.handlers import TimedRotatingFileHandler
+from pathlib import Path
 from typing import Any
 
 DEFAULT_LOG_RETENTION_DAYS = 7
 LOG_QUESTION_TEXT_ENV = "LOG_QUESTION_TEXT"
 LOG_RETENTION_DAYS_ENV = "LOG_RETENTION_DAYS"
+LOG_FILE_ENV = "LOG_FILE"
 SERVICE_LOGGER_NAME = "src.obs"
 
 request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -201,6 +205,14 @@ _SAFE_FIELD_NAMES = frozenset(
         "n",
         "size",
         "bytes",
+        # Monitoramento dos agentes (src/obs/monitor.py): rótulos fixos, nunca texto livre.
+        "route",
+        "outcome",
+        "agent",
+        "agents",
+        "to",
+        "kind",
+        "decision",
     }
 )
 
@@ -303,10 +315,29 @@ def _is_safe_field_name(name: str) -> bool:
     return lowered in _SAFE_FIELD_NAMES or lowered.endswith(_SAFE_FIELD_SUFFIXES)
 
 
+#: Identificadores gerados pelo próprio servidor: ``uuid4().hex`` (request_id) e o
+#: ``trace_id`` de 12 caracteres. São hexadecimais aleatórios e não carregam PII, mas 15% deles
+#: têm uma sequência de 8 a 11 dígitos que o redact_pii confundia com CEP, telefone ou CPF
+#: (``6cc[TELEFONE]ca1a…``), e o log deixava de bater com o X-Request-ID devolvido. IDs vindos
+#: do cliente já chegam redigidos por ``_sanitize_header_identifier`` no middleware.
+_OWN_IDENTIFIER_RE = re.compile(r"[0-9a-f]{32}|[0-9a-f]{12}")
+
+
+def _redact_identifier(value: Any) -> str:
+    text = str(value)
+    return text if _OWN_IDENTIFIER_RE.fullmatch(text) else redact_pii(text)
+
+
 def _redact_optional_text(value: Any) -> str | None:
     if value is None:
         return None
     return redact_pii(str(value))
+
+
+def _redact_optional_identifier(value: Any) -> str | None:
+    if value is None:
+        return None
+    return _redact_identifier(value)
 
 
 def _sanitize_value(value: Any, allow_question_text: bool) -> Any:
@@ -362,6 +393,9 @@ def _sanitize_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
             continue
         if not _is_safe_field_name(name):
             continue
+        if isinstance(value, str) and name.lower().endswith("_id"):
+            sanitized[name] = _redact_identifier(value)
+            continue
         nested = _sanitize_value(value, allow_question_text)
         if nested is not _DROP:
             sanitized[name] = nested
@@ -409,10 +443,10 @@ class JsonFormatter(logging.Formatter):
             "level": record.levelname,
             "logger": record.name,
             "message": redact_pii(record.getMessage()),
-            "request_id": _redact_optional_text(
+            "request_id": _redact_optional_identifier(
                 getattr(record, "request_id", None) or request_id_var.get()
             ),
-            "session_id": _redact_optional_text(
+            "session_id": _redact_optional_identifier(
                 getattr(record, "session_id", None) or session_id_var.get()
             ),
             "event": _redact_optional_text(getattr(record, "event", None)),
@@ -444,8 +478,8 @@ class TextFormatter(logging.Formatter):
     """Human-readable fallback that still redacts PII and keeps safe extras."""
 
     def format(self, record: logging.LogRecord) -> str:
-        request_id = _redact_optional_text(request_id_var.get()) or "-"
-        session_id = _redact_optional_text(session_id_var.get()) or "-"
+        request_id = _redact_optional_identifier(request_id_var.get()) or "-"
+        session_id = _redact_optional_identifier(session_id_var.get()) or "-"
         parts = [
             _utc_timestamp(),
             record.levelname,
@@ -476,11 +510,30 @@ class _ServiceHandler(logging.StreamHandler):
     _res_ia_obs = True
 
 
-def configure_logging(level: str = "INFO", json_output: bool = True) -> None:
-    """Configure one stderr handler on the root logger.
+class _ServiceFileHandler(TimedRotatingFileHandler):
+    """Arquivo JSON diário; guarda ``LOG_RETENTION_DAYS`` arquivos antigos e apaga o resto."""
 
-    Idempotent: repeated calls replace the handler installed by this module
-    instead of stacking handlers.
+    _res_ia_obs = True
+
+
+def log_file_path() -> Path | None:
+    """Destino do sink em arquivo (``LOG_FILE``), ou ``None`` quando não há persistência.
+
+    ``LOG_RETENTION_DAYS=0`` vence ``LOG_FILE``: zero dias significa não gravar nada.
+    """
+
+    raw = os.getenv(LOG_FILE_ENV, "").strip()
+    if not raw or retention_days() == 0:
+        return None
+    return Path(raw)
+
+
+def configure_logging(level: str = "INFO", json_output: bool = True) -> None:
+    """Configure one stderr handler on the root logger, plus the optional file sink.
+
+    Idempotent: repeated calls replace the handlers installed by this module
+    instead of stacking handlers. With ``LOG_FILE`` set, the same JSON lines go to
+    a file rotated at midnight that keeps ``LOG_RETENTION_DAYS`` old files.
     """
     root = logging.getLogger()
     root.setLevel(_coerce_level(level))
@@ -491,6 +544,15 @@ def configure_logging(level: str = "INFO", json_output: bool = True) -> None:
     handler = _ServiceHandler()
     handler.setFormatter(JsonFormatter() if json_output else TextFormatter())
     root.addHandler(handler)
+
+    destino = log_file_path()
+    if destino is not None:
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        arquivo = _ServiceFileHandler(
+            destino, when="midnight", backupCount=retention_days(), encoding="utf-8", utc=True
+        )
+        arquivo.setFormatter(JsonFormatter())
+        root.addHandler(arquivo)
 
 
 @contextmanager

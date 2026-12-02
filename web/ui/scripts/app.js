@@ -9,6 +9,7 @@
 import { ErroAnexo, descreverImagem, lerImagem, normalizarImagem } from "./anexo.js";
 import { ErroApi, criarCliente } from "./api.js";
 import { escapar, markdown } from "./markdown.js";
+import { htmlTrilha } from "./trilha.js";
 import { criarPainelDelegacias } from "./delegacias.js";
 import { criarPainelPanico } from "./panico.js";
 import { criarPermissaoLocalizacao } from "./localizacao.js";
@@ -463,6 +464,7 @@ function renderResposta(resposta) {
   }
 
   if (premissas.length) conteudo += htmlPremissas(premissas);
+  conteudo += htmlTrilha(resposta.trace);
 
   artigo.innerHTML = `
     <div class="avatar" role="img" aria-label="Zelia">${SIMBOLO}</div>
@@ -950,7 +952,9 @@ async function conectar() {
     const saude = await estado.api.saude(10000);
     estado.modo = "api";
     aplicarSaude(saude);
-    const restaurou = await ativarFluxoDuravel();
+    // O servidor sempre monta /api/v1; quem decide o caminho é a capacidade anunciada
+    // no /health (MULTIAGENT_ENABLED). Sem ela, a mensagem iria para uma fila sem worker.
+    const restaurou = saude?.capabilities?.durable ? await ativarFluxoDuravel() : false;
     if (restaurou) {
       renderThread();
       rolarParaFim(true);

@@ -1233,6 +1233,39 @@ a {
   margin-top: 4px;
 }
 
+/* Trilha dos agentes (Semana 6) */
+
+.trilha__lista {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.trilha__etapa {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--esp-3, 12px);
+}
+
+.trilha__etapa + .trilha__etapa {
+  margin-top: 6px;
+}
+
+.trilha__agente {
+  font-weight: var(--peso-medio);
+  color: var(--cor-texto);
+}
+
+.trilha__decisao {
+  grid-column: 1;
+}
+
+.trilha__tempo {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- Emergência ---------------------------------------------------------- */
 
 .emergencia {
