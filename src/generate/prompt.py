@@ -13,7 +13,7 @@ from src.generate.schemas import LLMOutput
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 
 SYSTEM_PROMPT = """\
 Você é uma assistente de informação jurídica para vítimas de violência doméstica
@@ -41,6 +41,9 @@ Regras invioláveis:
 12. O device_id vai só em "citacoes". No texto de "resposta", nomeie o dispositivo
     como uma pessoa leria (por exemplo, "art. 5º da Lei Maria da Penha"), nunca
     pelo código (por exemplo, "lmp/art5/cpt").
+13. Cada item de "encaminhamentos" é {"tipo": "...", "descricao": "..."}, com o tipo
+    em uma destas palavras: policia, central_mulher, defensoria, deam, casa_mulher,
+    cras, creas, saude, direitos_humanos. Não repita o mesmo serviço.
 """
 
 

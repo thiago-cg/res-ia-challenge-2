@@ -80,15 +80,18 @@ export function markdown(texto) {
       continue;
     }
 
-    const itemOrdenado = limpa.match(/^\d+[.)]\s+(.*)$/);
+    const itemOrdenado = limpa.match(/^(\d+)[.)]\s+(.*)$/);
     if (itemOrdenado) {
       despejarParagrafo();
       if (lista !== "ol") {
         fecharLista();
-        partes.push("<ol>");
+        // Itens separados por linha em branco viram listas separadas: o número escrito
+        // pelo modelo (2., 3., ...) segue valendo, em vez de todas recomeçarem em 1.
+        const inicio = Number(itemOrdenado[1]);
+        partes.push(inicio > 1 ? `<ol start="${inicio}">` : "<ol>");
         lista = "ol";
       }
-      partes.push(`<li>${inline(itemOrdenado[1])}</li>`);
+      partes.push(`<li>${inline(itemOrdenado[2])}</li>`);
       continue;
     }
 

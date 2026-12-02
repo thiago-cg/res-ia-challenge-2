@@ -62,6 +62,7 @@ from src.contracts import (
     QueryFacts,
     RetrievedDevice,
 )
+from src.generate.encaminhamentos import normalizar_encaminhamentos
 from src.generate.fallback import abstain as fallback_abstain
 from src.generate.fallback import build_safe_answer
 from src.generate.ids import remover_ids_do_texto
@@ -655,7 +656,7 @@ class LegalRAGPipeline:
             resposta=remover_ids_do_texto(output.resposta, rotulos),
             citacoes=citations,
             proximos_passos=list(output.proximos_passos),
-            encaminhamentos=[dict(referral) for referral in output.encaminhamentos],
+            encaminhamentos=normalizar_encaminhamentos(output.encaminhamentos),
             premissas=list(output.premissas),
             nivel_confianca=output.nivel_confianca,
             abstencao=output.abstencao,

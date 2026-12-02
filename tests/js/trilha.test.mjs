@@ -27,3 +27,11 @@ test("a decisão é escapada antes de ir para a tela", () => {
   assert.ok(!html.includes("<img"));
   assert.match(html, /&lt;img/);
 });
+
+test("lista numerada separada por linhas em branco mantém a numeração", async () => {
+  const { markdown } = await import("../../web/ui/scripts/markdown.js");
+  const html = markdown("1. Primeiro\n\n2. Segundo\n\n3. Terceiro");
+  assert.match(html, /<ol><li>Primeiro<\/li><\/ol>/);
+  assert.match(html, /<ol start="2"><li>Segundo<\/li><\/ol>/);
+  assert.match(html, /<ol start="3"><li>Terceiro<\/li><\/ol>/);
+});

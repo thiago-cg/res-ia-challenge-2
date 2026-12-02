@@ -313,9 +313,17 @@ function htmlPassos(passos, titulo = "Próximos passos") {
 }
 
 function htmlAjuda(encaminhamentos) {
+  const vistos = new Set();
   const itens = encaminhamentos
-    .map((item) => {
-      const info = infoEncaminhamento(item);
+    .map((item) => infoEncaminhamento(item))
+    .filter((info) => {
+      // O modelo às vezes repete o mesmo serviço: um cartão por nome + telefone.
+      const chave = `${info.nome}|${info.telefone}`;
+      if (vistos.has(chave)) return false;
+      vistos.add(chave);
+      return true;
+    })
+    .map((info) => {
       const telefone = info.telefone
         ? `<a class="ajuda__telefone" href="tel:${escapar(info.telefone)}">${icone("telefone")}${escapar(info.telefone)}</a>`
         : "";

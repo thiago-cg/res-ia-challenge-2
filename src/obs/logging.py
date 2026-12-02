@@ -334,6 +334,18 @@ def _redact_optional_text(value: Any) -> str | None:
     return redact_pii(str(value))
 
 
+def _redact_message(message: str, request_id: str | None) -> str:
+    """Filtra a mensagem sem mutilar o request_id desta requisição citado nela.
+
+    Só o ID exato da requisição, no formato gerado pelo servidor, é preservado; qualquer
+    outro texto da mensagem (inclusive um session_id vindo do cliente) passa pelo filtro.
+    """
+
+    if request_id and _OWN_IDENTIFIER_RE.fullmatch(request_id) and request_id in message:
+        return request_id.join(redact_pii(parte) for parte in message.split(request_id))
+    return redact_pii(message)
+
+
 def _redact_optional_identifier(value: Any) -> str | None:
     if value is None:
         return None
@@ -438,14 +450,13 @@ class JsonFormatter(logging.Formatter):
     """Emit one JSON object per record with request/session context."""
 
     def format(self, record: logging.LogRecord) -> str:
+        request_id = getattr(record, "request_id", None) or request_id_var.get()
         payload: dict[str, Any] = {
             "ts": _utc_timestamp(),
             "level": record.levelname,
             "logger": record.name,
-            "message": redact_pii(record.getMessage()),
-            "request_id": _redact_optional_identifier(
-                getattr(record, "request_id", None) or request_id_var.get()
-            ),
+            "message": _redact_message(record.getMessage(), request_id),
+            "request_id": _redact_optional_identifier(request_id),
             "session_id": _redact_optional_identifier(
                 getattr(record, "session_id", None) or session_id_var.get()
             ),
@@ -492,7 +503,7 @@ class TextFormatter(logging.Formatter):
             parts.append(f"event={event}")
         for key, value in _record_extras(record).items():
             parts.append(f"{key}={_render_extra_value(value)}")
-        line = " ".join(parts) + " " + redact_pii(record.getMessage())
+        line = " ".join(parts) + " " + _redact_message(record.getMessage(), request_id_var.get())
         exception_text = _exception_text(record, self)
         if exception_text:
             line += "\n" + exception_text
