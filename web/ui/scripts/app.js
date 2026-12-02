@@ -9,6 +9,7 @@
 import { ErroAnexo, descreverImagem, lerImagem, normalizarImagem } from "./anexo.js";
 import { ErroApi, criarCliente } from "./api.js";
 import { escapar, markdown } from "./markdown.js";
+import { ligarRealce } from "./realce.js";
 import { htmlTrilha } from "./trilha.js";
 import { criarPainelDelegacias } from "./delegacias.js";
 import { criarPainelPanico } from "./panico.js";
@@ -192,7 +193,7 @@ const ICONES_EXEMPLOS = ["escudo", "balanca", "livro"];
 function htmlAbertura() {
   const exemplos = EXEMPLOS.map(
     (pergunta, i) => `
-      <button class="exemplo${i === 0 ? " exemplo--destaque" : ""}" type="button" data-enviar="${escapar(pergunta)}">
+      <button class="exemplo" type="button" data-enviar="${escapar(pergunta)}">
         ${icone(ICONES_EXEMPLOS[i % ICONES_EXEMPLOS.length], "exemplo__icone")}
         <span>${escapar(pergunta)}</span>
       </button>`,
@@ -523,6 +524,7 @@ function renderThread() {
   el.thread.innerHTML = "";
   if (!estado.mensagens.length) {
     el.thread.appendChild(noDeHtml(htmlAbertura()));
+    ligarRealce(el.thread.querySelector(".exemplos__lista"));
     return;
   }
   for (const mensagem of estado.mensagens) {

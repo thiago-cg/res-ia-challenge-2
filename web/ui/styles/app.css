@@ -618,13 +618,35 @@ a {
 }
 
 .exemplos__lista {
+  position: relative;
   margin-top: var(--esp-3);
   display: grid;
   gap: 0;
   border-top: var(--borda-fina);
 }
 
+/* Realce amarelo que acompanha o mouse (scripts/realce.js). */
+.exemplos__realce {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  border: 1px solid color-mix(in srgb, var(--zelia-sol) 55%, transparent);
+  border-radius: var(--raio-md);
+  background: color-mix(in srgb, var(--zelia-sol-claro) 35%, var(--cor-superficie));
+  pointer-events: none;
+}
+
+.exemplos__realce--pronto {
+  transition:
+    transform 260ms var(--curva-padrao),
+    height 260ms var(--curva-padrao);
+}
+
 .exemplo {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--esp-3);
@@ -646,26 +668,23 @@ a {
   width: 20px;
   height: 20px;
   color: var(--cor-texto-suave);
+  transition: color var(--mov-rapido) var(--curva-padrao);
 }
 
-.exemplo:hover {
-  color: var(--cor-acao);
-}
-
-.exemplo:hover .exemplo__icone {
-  color: var(--cor-acao);
-}
-
-.exemplo--destaque {
-  margin-top: var(--esp-3);
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--zelia-sol) 55%, transparent);
-  border-radius: var(--raio-md);
-  background: color-mix(in srgb, var(--zelia-sol-claro) 35%, var(--cor-superficie));
-}
-
-.exemplo--destaque .exemplo__icone {
+.exemplo--ativo .exemplo__icone {
   color: var(--zelia-sol-texto);
+}
+
+.exemplo:focus-visible {
+  outline: 2px solid var(--cor-acao);
+  outline-offset: -2px;
+  border-radius: var(--raio-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exemplos__realce--pronto {
+    transition: none;
+  }
 }
 
 /* --- Mensagens ----------------------------------------------------------- */
