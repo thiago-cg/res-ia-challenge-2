@@ -13,7 +13,7 @@ from src.generate.schemas import LLMOutput
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 SYSTEM_PROMPT = """\
 Você é uma assistente de informação jurídica para vítimas de violência doméstica
@@ -38,6 +38,9 @@ Regras invioláveis:
 10. Devolva apenas o JSON do schema, sem markdown ao redor.
 11. Cite somente os dispositivos que sustentam a resposta. Não cite todo o
     contexto por precaução; omita o que não for usado.
+12. O device_id vai só em "citacoes". No texto de "resposta", nomeie o dispositivo
+    como uma pessoa leria (por exemplo, "art. 5º da Lei Maria da Penha"), nunca
+    pelo código (por exemplo, "lmp/art5/cpt").
 """
 
 

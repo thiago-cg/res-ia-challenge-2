@@ -220,6 +220,7 @@ Cada peça tinha testes próprios; estes defeitos só apareceram com tudo ligado
 | `/health` ficava `degraded` sem Qdrant mesmo com `DENSE_BACKEND=pgvector` | Alarme falso no monitoramento | Qdrant aparece como `nao_usado` fora do caminho configurado |
 | `redact_pii` confundia trechos do `request_id` com CEP, telefone ou CPF | 15% das linhas de log não batiam com o `X-Request-ID` | IDs gerados pelo servidor passam intactos; os vindos do cliente seguem redigidos |
 | Com o LLM real, o motivo da abstenção vinha em texto livre do modelo e virava rótulo no monitor e campo de log | Uma linha nova no painel por abstenção; o texto do modelo pode parafrasear a pergunta | Só códigos do sistema entram no monitoramento; texto livre vira `motivo_do_modelo` |
+| Com o LLM real, o texto da resposta às vezes trazia IDs como "(lmp/art1/cpt)" | Código interno no meio da orientação à usuária | Prompt v3 pede o nome do dispositivo; a montagem da resposta remove IDs conhecidos que ainda escapem |
 | Classificador de risco não reconhecia "socorro, ele está aqui" (achado da Semana 5) | Pedido de ajuda seguia para a busca | Categoria `pedido_de_socorro`; 20/20 emergências e 0/130 falsos positivos no conjunto de 150 perguntas |
 
 ## 10. Limitações e próximos passos
@@ -230,5 +231,5 @@ Cada peça tinha testes próprios; estes defeitos só apareceram com tudo ligado
 | A imagem Docker não foi construída neste ambiente (registro de imagens bloqueado); os passos foram reproduzidos fora do contêiner, com migração, `/health`, interface e log em arquivo funcionando | `docker compose up -d --build` numa máquina da equipe |
 | O agregado de `/monitoramento` vive na memória do processo: reinício zera, e vários workers do Uvicorn têm contadores separados | Para mais de um processo, exportar as métricas (Prometheus/OpenTelemetry) |
 | O fluxo durável (`/api/v1` + worker) continua desligado por padrão e não tem modo offline | Validar com `MULTIAGENT_ENABLED=true` e provedores reais |
-| Latência p95 de 68 s no benchmark real, contra meta de 8 s | Medir no painel com o perfil final e atacar o maior agente |
+| Latência: na jornada real de 02/12/2026 cada resposta levou de 11 a 18 s, quase tudo no agente Resposta (p50 de 16,9 s no painel); o benchmark já media p95 de 68 s, contra meta de 8 s | Testar um modelo de geração mais rápido ou com menos raciocínio, medindo a cobertura de citações junto (o benchmark mostrou que o modelo rápido perdeu 20 pontos) |
 | Sem revisão jurídica humana | Submeter prompt, textos e respostas à revisão |

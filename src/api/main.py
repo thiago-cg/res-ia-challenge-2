@@ -64,6 +64,7 @@ from src.contracts import (
 )
 from src.generate.fallback import abstain as fallback_abstain
 from src.generate.fallback import build_safe_answer
+from src.generate.ids import remover_ids_do_texto
 from src.generate.llm import LLMClient, get_llm
 from src.generate.prompt import SYSTEM_PROMPT, build_user_prompt
 from src.generate.schemas import LLMOutput, LLMOutputError, parse_llm_output
@@ -646,9 +647,12 @@ class LegalRAGPipeline:
             citations.append(citation.model_copy(update={"afirmacao": cited.afirmacao}))
 
         citations.extend(self._ancestor_citations(citations, by_id, seen))
+        rotulos = {citation.device_id: citation.citacao for citation in citations}
+        for device_id, device in by_id.items():
+            rotulos.setdefault(device_id, getattr(device, "citacao", None) or device_id)
 
         return Answer(
-            resposta=output.resposta,
+            resposta=remover_ids_do_texto(output.resposta, rotulos),
             citacoes=citations,
             proximos_passos=list(output.proximos_passos),
             encaminhamentos=[dict(referral) for referral in output.encaminhamentos],
