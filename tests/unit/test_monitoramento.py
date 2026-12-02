@@ -371,3 +371,43 @@ def test_identificador_fora_do_formato_do_servidor_continua_redigido() -> None:
     registro = logging.LogRecord("src.obs", logging.INFO, __file__, 1, "x", None, None)
     registro.request_id = "cpf-123.456.789-09"
     assert json.loads(formatador.format(registro))["request_id"] == "cpf-[CPF]"
+
+
+# --------------------------------------------------------------------------- LLM real (S6)
+def test_motivo_em_texto_livre_do_modelo_nao_vira_rotulo() -> None:
+    """Com o LLM real o motivo da abstenção veio como frase; ela não entra no monitor."""
+
+    frase = "O contexto recuperado trata exclusivamente de violência doméstica e não de ações."
+    assert desfecho(emergencia=False, abstencao=True, motivo=frase) == (
+        "abstencao:motivo_do_modelo"
+    )
+    assert desfecho(emergencia=False, abstencao=True, motivo="llm_indisponivel") == (
+        "abstencao:llm_indisponivel"
+    )
+
+
+def test_decisao_com_texto_do_modelo_e_resumida_no_log(caplog: pytest.LogCaptureFixture) -> None:
+    from src.obs.monitor import decisao_segura
+
+    frase = "O contexto recuperado trata exclusivamente de violência doméstica e não de ações."
+    assert decisao_segura(f"abstenção: {frase}") == "abstenção: motivo_do_modelo"
+    assert decisao_segura("abstenção: nenhum_dispositivo_recuperado") == (
+        "abstenção: nenhum_dispositivo_recuperado"
+    )
+    assert decisao_segura("sem risco imediato: segue para recuperação") == (
+        "sem risco imediato: segue para recuperação"
+    )
+
+    monitor = Monitor()
+    with caplog.at_level(logging.INFO):
+        monitor.registrar_atendimento(
+            rota="/chat",
+            request_id="r1",
+            etapas=[{"agent": "orquestrador", "decision": f"abstenção: {frase}"}],
+            resultado=desfecho(emergencia=False, abstencao=True, motivo=frase),
+            citacoes=0,
+            duracao_ms=1.0,
+        )
+    tudo = " ".join(json.dumps(vars(r), default=str, ensure_ascii=False) for r in caplog.records)
+    tudo += json.dumps(monitor.snapshot(), ensure_ascii=False)
+    assert "exclusivamente" not in tudo

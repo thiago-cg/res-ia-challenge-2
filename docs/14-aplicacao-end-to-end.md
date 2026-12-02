@@ -219,6 +219,7 @@ Cada peça tinha testes próprios; estes defeitos só apareceram com tudo ligado
 | `/api/v1` recebia conexão com `dict_row`; `autenticar()` lê `row[0]` | Todo `/api/v1` autenticado dava 500 (`KeyError: 0`); os testes antigos abriam a própria conexão e não pegavam | Conexão em tuplas para essas rotas; teste E2E com a fábrica do servidor |
 | `/health` ficava `degraded` sem Qdrant mesmo com `DENSE_BACKEND=pgvector` | Alarme falso no monitoramento | Qdrant aparece como `nao_usado` fora do caminho configurado |
 | `redact_pii` confundia trechos do `request_id` com CEP, telefone ou CPF | 15% das linhas de log não batiam com o `X-Request-ID` | IDs gerados pelo servidor passam intactos; os vindos do cliente seguem redigidos |
+| Com o LLM real, o motivo da abstenção vinha em texto livre do modelo e virava rótulo no monitor e campo de log | Uma linha nova no painel por abstenção; o texto do modelo pode parafrasear a pergunta | Só códigos do sistema entram no monitoramento; texto livre vira `motivo_do_modelo` |
 | Classificador de risco não reconhecia "socorro, ele está aqui" (achado da Semana 5) | Pedido de ajuda seguia para a busca | Categoria `pedido_de_socorro`; 20/20 emergências e 0/130 falsos positivos no conjunto de 150 perguntas |
 
 ## 10. Limitações e próximos passos

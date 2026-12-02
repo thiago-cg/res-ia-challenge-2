@@ -17,6 +17,7 @@ contagens e ``request_id``. Os eventos passam pelo mesmo filtro de ``log_event``
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import Counter, deque
@@ -66,13 +67,38 @@ class _Serie:
         }
 
 
+#: Motivos e decisões que são códigos do sistema (``llm_indisponivel``). Com o LLM real, o
+#: motivo da abstenção pode vir em texto livre escrito pelo modelo; esse texto pode
+#: parafrasear a pergunta e não vira rótulo de monitoramento nem campo de log.
+_CODIGO_RE = re.compile(r"[a-z0-9_]{1,64}")
+MOTIVO_DO_MODELO = "motivo_do_modelo"
+#: Acima disso, o trecho depois de "decisão: " é tratado como texto do modelo.
+_LIMITE_DECISAO = 40
+
+
+def motivo_seguro(motivo: str | None) -> str:
+    if not motivo:
+        return "sem_motivo"
+    return motivo if _CODIGO_RE.fullmatch(motivo) else MOTIVO_DO_MODELO
+
+
+def decisao_segura(decisao: object) -> str:
+    """Decisões dos agentes são frases fixas; a do fechamento pode trazer o motivo do LLM."""
+
+    texto = str(decisao or "")
+    prefixo, separador, resto = texto.partition(": ")
+    if separador and len(resto) > _LIMITE_DECISAO and not _CODIGO_RE.fullmatch(resto):
+        return f"{prefixo}: {MOTIVO_DO_MODELO}"
+    return texto
+
+
 def desfecho(*, emergencia: bool, abstencao: bool, motivo: str | None) -> str:
-    """Rótulo curto do resultado de um atendimento (sem texto da usuária)."""
+    """Rótulo curto do resultado de um atendimento (sem texto da usuária nem do modelo)."""
 
     if emergencia:
         return "emergencia"
     if abstencao:
-        return f"abstencao:{motivo or 'sem_motivo'}"
+        return f"abstencao:{motivo_seguro(motivo)}"
     return "resposta"
 
 
@@ -126,7 +152,7 @@ class Monitor:
                 agent=etapa.get("agent"),
                 to=etapa.get("to"),
                 kind=etapa.get("kind"),
-                decision=etapa.get("decision"),
+                decision=decisao_segura(etapa.get("decision")),
                 elapsed_ms=etapa.get("elapsed_ms"),
             )
         log_event(
