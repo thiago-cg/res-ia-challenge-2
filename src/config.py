@@ -193,6 +193,14 @@ class Settings(BaseSettings):
     #: gateway's own routing.
     openrouter_provider_only: str = ""
 
+    #: Agente de Visão (Semana 5). "auto" usa o OpenRouter quando LLM_PROVIDER=openrouter e o
+    #: leitor simulado nos demais casos; "desligado" faz o envio de foto responder com o pedido
+    #: de digitar a pergunta.
+    vision_provider: Literal["auto", "mock", "openrouter", "desligado"] = "auto"
+    #: Precisa ser um modelo que aceite imagem no OpenRouter.
+    openrouter_vision_model: str = "openai/gpt-4o-mini"
+    vision_timeout: float = Field(default=60.0, gt=0)
+
     @model_validator(mode="after")
     def reject_gguf_models(self) -> "Settings":
         for field in GGUF_FIELDS:

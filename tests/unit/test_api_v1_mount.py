@@ -30,10 +30,17 @@ def test_rotas_v1_estao_montadas() -> None:
 def test_health_publica_capacidades() -> None:
     # A flag vem do construtor, não do ambiente: com WEB_SEARCH_ENABLED=true no .env
     # local e ausente no CI, o valor esperado fixo passava aqui e falhava lá.
-    resposta = TestClient(_app(web_search_enabled=False)).get("/health")
+    resposta = TestClient(_app(web_search_enabled=False, vision_provider="desligado")).get(
+        "/health"
+    )
     assert resposta.status_code == 200
     capacidades = resposta.json()["capabilities"]
-    assert capacidades == {"durable": False, "resumable": False, "web_search": False}
+    assert capacidades == {
+        "durable": False,
+        "resumable": False,
+        "web_search": False,
+        "visao": False,
+    }
 
 
 def test_capacidades_seguem_as_flags() -> None:
@@ -41,8 +48,11 @@ def test_capacidades_seguem_as_flags() -> None:
         multiagent_enabled=True,
         resumable_conversations_enabled=True,
         web_search_enabled=True,
+        multiagent=True,
+        vision_provider="mock",
     )
     capacidades = TestClient(app).get("/health").json()["capabilities"]
+    assert capacidades["visao"] is True
     assert capacidades["durable"] is True
     assert capacidades["resumable"] is True
     assert capacidades["web_search"] is True

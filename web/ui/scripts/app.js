@@ -6,9 +6,13 @@
  * formatar) e as URLs só são usadas depois de validadas.
  */
 
-import { criarCliente } from "./api.js";
+import { ErroAnexo, descreverImagem, lerImagem, normalizarImagem } from "./anexo.js";
+import { ErroApi, criarCliente } from "./api.js";
 import { escapar, markdown } from "./markdown.js";
 import { criarPainelDelegacias } from "./delegacias.js";
+import { criarPainelPanico } from "./panico.js";
+import { criarPermissaoLocalizacao } from "./localizacao.js";
+import { criarPastaSegura } from "./pasta-segura.js";
 import { EXEMPLOS, EXEMPLO_EMERGENCIA, RESPOSTAS_DEMO, respostaDemo } from "./demo.js";
 import { criarClienteDuravel, novoIdMensagem } from "./durable.js";
 
@@ -67,14 +71,20 @@ const estado = {
   ocupado: false,
   saude: null,
   api: null,
+  anexo: null,
 };
 
 const el = {};
 let sequencia = 0;
 let confirmandoExclusao = false;
 let timerConfirmacao = 0;
+let pastaSegura = null;
 
 /* --- utilidades ---------------------------------------------------------- */
+
+function agoraIso() {
+  return new Date().toISOString();
+}
 
 function icone(nome, classeExtra = "") {
   return `<svg class="i ${classeExtra}" aria-hidden="true" focusable="false"><use href="#i-${nome}"></use></svg>`;
@@ -176,20 +186,22 @@ function infoEncaminhamento(item) {
 
 /* --- abertura ------------------------------------------------------------ */
 
+const ICONES_EXEMPLOS = ["escudo", "balanca", "livro"];
+
 function htmlAbertura() {
   const exemplos = EXEMPLOS.map(
-    (pergunta) => `
-      <button class="exemplo" type="button" data-enviar="${escapar(pergunta)}">
+    (pergunta, i) => `
+      <button class="exemplo${i === 0 ? " exemplo--destaque" : ""}" type="button" data-enviar="${escapar(pergunta)}">
+        ${icone(ICONES_EXEMPLOS[i % ICONES_EXEMPLOS.length], "exemplo__icone")}
         <span>${escapar(pergunta)}</span>
-        ${icone("seta")}
       </button>`,
   ).join("");
 
   return `
     <section class="abertura">
       <p class="abertura__rotulo">Orientação jurídica</p>
-      <h1 class="abertura__titulo">Entenda o que a lei diz, <em>no seu tempo.</em></h1>
-      <p class="abertura__texto">Informação confiável, em linguagem simples, com a fonte na mão. Você decide o ritmo.</p>
+      <h1 class="abertura__titulo">Você não está sozinha. Vamos entender seus direitos <em>juntas.</em></h1>
+      <p class="abertura__texto">Sou a Zelia. Explico a lei em linguagem simples, mostro de onde vem cada resposta e te levo até a ajuda certa. Você decide o ritmo.</p>
       <span class="chip chip--privacidade">${icone("cadeado")} Conversa privada · nada aparece em notificações</span>
 
       <div class="exemplos">
@@ -197,22 +209,48 @@ function htmlAbertura() {
         <div class="exemplos__lista">${exemplos}</div>
       </div>
 
-      <p class="abertura__nota">Conteúdo informativo com base na Lei 11.340/2006 e atos do CNJ. Não substitui atendimento jurídico individual. Em perigo, ligue 190.</p>
     </section>`;
 }
 
 /* --- mensagens ----------------------------------------------------------- */
 
-function renderUsuario(texto) {
+function renderUsuario(texto, imagem) {
   const artigo = document.createElement("article");
   artigo.className = "mensagem mensagem--usuario";
   const bolha = document.createElement("div");
   bolha.className = "bolha bolha--usuario";
-  const paragrafo = document.createElement("p");
-  paragrafo.textContent = texto;
-  bolha.appendChild(paragrafo);
+  const foto = normalizarImagem(imagem);
+  if (foto) {
+    const img = document.createElement("img");
+    img.className = "bolha__foto";
+    img.src = foto.dataUrl;
+    img.alt = `Foto anexada: ${descreverImagem(foto)}`;
+    bolha.appendChild(img);
+  } else if (imagem) {
+    // Histórico do navegador: a foto não é copiada para lá, só a indicação de que existiu.
+    const aviso = document.createElement("p");
+    aviso.className = "bolha__foto-ausente";
+    aviso.textContent = "Foto enviada (não fica no histórico deste navegador).";
+    bolha.appendChild(aviso);
+  }
+  if (texto) {
+    const paragrafo = document.createElement("p");
+    paragrafo.textContent = texto;
+    bolha.appendChild(paragrafo);
+  }
   artigo.appendChild(bolha);
   return artigo;
+}
+
+/** O que o Agente de Visão leu da foto, para a pessoa conferir (dados pessoais já ocultados). */
+function htmlEntendido(lido) {
+  if (!lido || typeof lido !== "object") return "";
+  const resumo = escapar(String(lido.resumo || "Documento lido."));
+  const texto = String(lido.texto || "").trim();
+  const detalhe = texto
+    ? `<details><summary>Ver o texto lido (dados pessoais ocultados)</summary><pre>${escapar(texto)}</pre></details>`
+    : "";
+  return `<div class="entendido"><strong>O que entendi da foto:</strong> ${resumo}${detalhe}</div>`;
 }
 
 function htmlFonte(citacao) {
@@ -409,6 +447,7 @@ function renderResposta(resposta) {
     if (encaminhamentos.length) conteudo += htmlAjuda(encaminhamentos);
     conteudo += htmlMeta(resposta);
   } else {
+    conteudo += htmlEntendido(resposta.entrada_entendida);
     conteudo += `<div class="bolha bolha--assistente"><span class="bolha__autor">Zelia</span>${markdown(resposta.resposta)}</div>`;
 
     if (resposta.abstencao) {
@@ -479,7 +518,7 @@ function renderThread() {
   for (const mensagem of estado.mensagens) {
     el.thread.appendChild(
       mensagem.papel === "usuario"
-        ? renderUsuario(mensagem.texto)
+        ? renderUsuario(mensagem.texto, mensagem.imagem)
         : renderResposta(mensagem.resposta),
     );
   }
@@ -518,14 +557,18 @@ function fatosAtuais() {
 
 async function enviar(texto) {
   const limpo = String(texto || "").trim().slice(0, LIMITE_CARACTERES);
-  if (!limpo || estado.ocupado) return;
+  const anexo = estado.anexo;
+  if ((!limpo && !anexo) || estado.ocupado) return;
 
   estado.ocupado = true;
   atualizarEnviar();
 
-  estado.mensagens.push({ papel: "usuario", texto: limpo });
-  el.thread.appendChild(renderUsuario(limpo));
+  const pergunta = { papel: "usuario", texto: limpo, em: agoraIso() };
+  if (anexo) pergunta.imagem = anexo;
+  estado.mensagens.push(pergunta);
+  el.thread.appendChild(renderUsuario(limpo, anexo));
   limparCampo();
+  limparAnexo();
   salvarHistorico();
 
   const digitando = renderDigitando();
@@ -533,8 +576,14 @@ async function enviar(texto) {
   rolarParaFim(true);
 
   try {
-    const resposta =
-      estado.modo === "demo"
+    const resposta = anexo
+      ? await estado.api.conversarComImagem({
+          sessao: estado.sessao,
+          mensagem: limpo,
+          imagem: anexo.dataUrl,
+          fatos: fatosAtuais(),
+        })
+      : estado.modo === "demo"
         ? await respostaComAtraso(limpo)
         : estado.duravelAtivo
           ? await enviarDuravel(limpo)
@@ -545,7 +594,7 @@ async function enviar(texto) {
             });
 
     digitando.remove();
-    estado.mensagens.push({ papel: "assistente", resposta });
+    estado.mensagens.push({ papel: "assistente", resposta, em: agoraIso() });
     const acompanhando = estaNoFim();
     const no = renderResposta(resposta);
     el.thread.appendChild(no);
@@ -559,8 +608,15 @@ async function enviar(texto) {
     } else {
       anunciar("Nova resposta da Zelia.");
     }
-  } catch {
+  } catch (falha) {
     digitando.remove();
+    if (anexo) {
+      // A foto volta para o campo: "Tentar de novo" e o botão de enviar a reenviam.
+      definirAnexo(anexo);
+      if (falha instanceof ErroApi && [413, 415, 422].includes(falha.status)) {
+        mostrarErroAnexo(falha.message);
+      }
+    }
     const acompanhando = estaNoFim();
     const erro = renderErro(limpo);
     el.thread.appendChild(erro);
@@ -593,7 +649,45 @@ function ajustarAltura() {
 }
 
 function atualizarEnviar() {
-  el.enviar.disabled = !el.campo.value.trim() || estado.ocupado;
+  el.enviar.disabled = (!el.campo.value.trim() && !estado.anexo) || estado.ocupado;
+}
+
+/* --- foto anexada -------------------------------------------------------- */
+
+function mostrarErroAnexo(texto) {
+  el.anexoErro.textContent = texto || "";
+  el.anexoErro.hidden = !texto;
+}
+
+function definirAnexo(anexo) {
+  estado.anexo = anexo;
+  el.anexoPreviaImg.src = anexo.dataUrl;
+  el.anexoPreviaNome.textContent = descreverImagem(anexo);
+  el.anexoPrevia.hidden = false;
+  el.campo.placeholder = "Sua pergunta (opcional)…";
+  atualizarEnviar();
+}
+
+function limparAnexo() {
+  estado.anexo = null;
+  el.anexoPrevia.hidden = true;
+  el.anexoPreviaImg.removeAttribute("src");
+  el.campo.placeholder = el.placeholderPadrao;
+  atualizarEnviar();
+}
+
+async function escolherFoto(arquivo) {
+  mostrarErroAnexo("");
+  try {
+    definirAnexo(await lerImagem(arquivo));
+    anunciar("Foto anexada. Escreva sua pergunta sobre o documento ou envie assim mesmo.");
+    el.campo.focus();
+  } catch (erro) {
+    limparAnexo();
+    mostrarErroAnexo(erro instanceof ErroAnexo ? erro.message : "Não foi possível ler a foto.");
+  } finally {
+    el.anexoArquivo.value = "";
+  }
 }
 
 function limparCampo() {
@@ -642,7 +736,13 @@ function salvarPreferencias() {
 function salvarHistorico() {
   if (!estado.historico) return;
   try {
-    const dados = estado.mensagens.slice(-LIMITE_MENSAGENS);
+    // A foto não vai para o localStorage: é grande e ficaria sem a proteção do PIN.
+    // Para guardá-la, a pessoa usa a Pasta segura, que tranca a imagem junto com a conversa.
+    const dados = estado.mensagens.slice(-LIMITE_MENSAGENS).map((m) => {
+      if (!m.imagem) return m;
+      const { dataUrl: _foto, ...semFoto } = m.imagem;
+      return { ...m, imagem: semFoto };
+    });
     localStorage.setItem(CHAVE_HISTORICO, JSON.stringify(dados));
   } catch {
     /* sem espaço: ignora */
@@ -669,9 +769,6 @@ function carregarHistorico() {
 
 function sincronizarPrivacidade() {
   el.switchHistorico.setAttribute("aria-checked", String(estado.historico));
-  el.resumoPrivacidade.textContent = estado.historico
-    ? "Histórico ligado · salvo neste aparelho"
-    : "Histórico desligado · a conversa fica protegida no servidor";
 }
 
 function alternarHistorico() {
@@ -692,6 +789,7 @@ function alternarHistorico() {
 
 function apagarConversa() {
   estado.mensagens = [];
+  limparAnexo();
   estado.sessao = novaSessao();
   try {
     localStorage.removeItem(CHAVE_HISTORICO);
@@ -709,23 +807,66 @@ function resetarConfirmacao() {
   el.apagarConversa.dataset.confirmar = "false";
   el.apagarConversa.innerHTML = `${icone("lixeira")} Apagar conversa deste aparelho`;
   el.notaApagar.hidden = true;
+  el.apagarCriarPasta.hidden = true;
 }
 
-function pedirConfirmacao() {
+async function pedirConfirmacao() {
   confirmandoExclusao = true;
   el.apagarConversa.dataset.confirmar = "true";
   el.apagarConversa.innerHTML = `${icone("lixeira")} Toque de novo para confirmar`;
+  let situacao = "vazia";
+  if (estado.mensagens.length) {
+    try {
+      situacao = await pastaSegura.situacao();
+    } catch {
+      situacao = "indisponivel";
+    }
+  }
+  if (!confirmandoExclusao) return; // a confirmação expirou enquanto consultava
+  const textos = {
+    existe: "Toque novamente para confirmar. A conversa será guardada, trancada, na Pasta segura e apagada daqui.",
+    ausente:
+      "Toque novamente para apagar sem guardar. Ou crie a Pasta segura (protegida por PIN) para guardar uma cópia, com dia e hora.",
+  };
+  el.notaApagar.textContent =
+    textos[situacao] || "Toque novamente para confirmar. A conversa será apagada deste aparelho.";
   el.notaApagar.hidden = false;
-  timerConfirmacao = window.setTimeout(resetarConfirmacao, 7000);
+  el.apagarCriarPasta.hidden = situacao !== "ausente";
+  timerConfirmacao = window.setTimeout(resetarConfirmacao, situacao === "ausente" ? 15000 : 7000);
+}
+
+async function apagarGuardandoSePossivel() {
+  const conversa = { mensagens: estado.mensagens, fatos: fatosAtuais() };
+  let guardada = false;
+  if (conversa.mensagens.length) {
+    let situacao = "indisponivel";
+    try {
+      situacao = await pastaSegura.situacao();
+    } catch {
+      /* segue como indisponível */
+    }
+    if (situacao === "existe") {
+      try {
+        await pastaSegura.arquivarConversa(conversa, "apagar");
+        guardada = true;
+      } catch {
+        // Falhou ao guardar: não apaga, para a conversa não se perder.
+        el.notaApagar.textContent = "Não foi possível guardar na Pasta segura. A conversa NÃO foi apagada.";
+        el.notaApagar.hidden = false;
+        return false;
+      }
+    }
+  }
+  apagarConversa();
+  if (guardada) anunciar("Conversa guardada na Pasta segura e apagada deste aparelho.");
+  return true;
 }
 
 /* --- data do fato -------------------------------------------------------- */
 
 function definirData(iso) {
   estado.dataFato = iso && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : "";
-  el.dataInput.value = estado.dataFato;
   el.dataDialogo.value = estado.dataFato;
-  el.limparData.hidden = !estado.dataFato;
   el.chipData.dataset.definida = String(Boolean(estado.dataFato));
   el.chipDataTexto.textContent = estado.dataFato
     ? `Data do fato: ${formatarData(estado.dataFato)}`
@@ -766,12 +907,14 @@ function aplicarSaude(saude) {
   el.fontesData.textContent = data || "não informada";
   el.fontesIndice.textContent = saude?.index_version || "não informado";
   el.fontesStatus.textContent = disponivel ? "disponíveis" : "parcialmente disponíveis";
+  el.anexar.hidden = !saude?.capabilities?.visao;
 }
 
 function aplicarModoDemo(motivo = "API não conectada") {
   estado.modo = "demo";
   atualizarSelo("selo--offline", "Modo demonstração");
   el.statusTexto.textContent = "Modo demonstração. As respostas são exemplos do contrato da API.";
+  el.anexar.hidden = true;
   el.statusServico.className = "status status--offline";
   el.notaBase.hidden = true;
   el.faixaDemo.hidden = false;
@@ -785,6 +928,7 @@ function aplicarSaudeDesconhecida() {
   estado.saude = null;
   atualizarSelo("selo--degradado", "Status indisponível");
   el.statusTexto.textContent = "Status dos serviços indisponível no momento.";
+  el.anexar.hidden = true;
   el.statusServico.className = "status status--degradado";
   el.notaBase.textContent = "Data da base não informada.";
   el.notaBase.hidden = false;
@@ -840,8 +984,8 @@ async function ativarFluxoDuravel() {
       // Retomada: a resposta já publicada aparece ao reabrir, sem reenviar nada.
       if (atual.last_result && estado.mensagens.length === 0) {
         const ultima = (atual.messages || []).filter((m) => m.role === "user").pop();
-        if (ultima) estado.mensagens.push({ papel: "usuario", texto: ultima.content });
-        estado.mensagens.push({ papel: "assistente", resposta: atual.last_result });
+        if (ultima) estado.mensagens.push({ papel: "usuario", texto: ultima.content, em: null });
+        estado.mensagens.push({ papel: "assistente", resposta: atual.last_result, em: null });
         restaurou = estado.mensagens.length > 0;
       }
     } else {
@@ -878,6 +1022,17 @@ function ligarEventos() {
   el.form.addEventListener("submit", (evento) => {
     evento.preventDefault();
     enviar(el.campo.value);
+  });
+
+  el.anexar.addEventListener("click", () => el.anexoArquivo.click());
+  el.anexoArquivo.addEventListener("change", () => {
+    const arquivo = el.anexoArquivo.files?.[0];
+    if (arquivo) escolherFoto(arquivo);
+  });
+  el.anexoRemover.addEventListener("click", () => {
+    limparAnexo();
+    mostrarErroAnexo("");
+    el.campo.focus();
   });
 
   el.campo.addEventListener("input", () => {
@@ -974,25 +1129,31 @@ function ligarEventos() {
     });
   });
 
-  el.abrirPrivacidade.addEventListener("click", () => abrirDialogo(el.dialogoPrivacidade));
-  el.abrirPrivacidade2.addEventListener("click", () => abrirDialogo(el.dialogoPrivacidade));
-  el.abrirFontes.addEventListener("click", () => abrirDialogo(el.dialogoFontes));
-  el.abrirFontes2.addEventListener("click", () => abrirDialogo(el.dialogoFontes));
+  el.abrirPrivacidade.addEventListener("click", () => {
+    fecharContexto({ devolverFoco: false });
+    abrirDialogo(el.dialogoPrivacidade);
+  });
+  el.abrirFontes.addEventListener("click", () => {
+    fecharContexto({ devolverFoco: false });
+    abrirDialogo(el.dialogoFontes);
+  });
 
   el.switchHistorico.addEventListener("click", alternarHistorico);
 
-  el.apagarConversa.addEventListener("click", () => {
+  el.apagarConversa.addEventListener("click", async () => {
     if (!confirmandoExclusao) {
       pedirConfirmacao();
       return;
     }
     resetarConfirmacao();
-    apagarConversa();
+    if (await apagarGuardandoSePossivel()) fecharDialogo(el.dialogoPrivacidade);
+  });
+  el.apagarCriarPasta.addEventListener("click", () => {
+    resetarConfirmacao();
     fecharDialogo(el.dialogoPrivacidade);
+    pastaSegura.abrir();
   });
 
-  el.dataInput.addEventListener("change", () => definirData(el.dataInput.value));
-  el.limparData.addEventListener("click", () => definirData(""));
   el.chipData.addEventListener("click", () => {
     el.dataDialogo.value = estado.dataFato;
     abrirDialogo(el.dialogoData);
@@ -1025,11 +1186,11 @@ function abrirContexto() {
   if (foco) foco.focus();
 }
 
-function fecharContexto() {
+function fecharContexto({ devolverFoco = true } = {}) {
   document.body.classList.remove("contexto-aberto");
   el.veil.hidden = true;
   el.abrirContexto.setAttribute("aria-expanded", "false");
-  el.abrirContexto.focus();
+  if (devolverFoco) el.abrirContexto.focus();
 }
 
 /* --- inicialização ------------------------------------------------------- */
@@ -1064,16 +1225,6 @@ function resolverBaseApi() {
   return "http://localhost:8000";
 }
 
-function preencherExemplos() {
-  el.exemplosLista.innerHTML = EXEMPLOS.map(
-    (pergunta) => `
-      <button class="exemplo-lateral" type="button" data-enviar="${escapar(pergunta)}">
-        <span>${escapar(pergunta)}</span>
-        ${icone("seta")}
-      </button>`,
-  ).join("");
-}
-
 function semearExemplo(nome) {
   const fabrica = RESPOSTAS_DEMO[nome];
   if (!fabrica) return;
@@ -1106,11 +1257,8 @@ function iniciar() {
   el.statusTexto = document.getElementById("status-texto");
   el.notaBase = document.getElementById("nota-base");
   el.faixaDemo = document.getElementById("faixa-demo");
-  el.exemplosLista = document.getElementById("exemplos-lista");
   el.chipData = document.getElementById("chip-data");
   el.chipDataTexto = document.getElementById("chip-data-texto");
-  el.dataInput = document.getElementById("data-fato");
-  el.limparData = document.getElementById("limpar-data");
   el.dataDialogo = document.getElementById("data-dialogo");
   el.dataAplicar = document.getElementById("data-aplicar");
   el.dataLimpar = document.getElementById("data-limpar");
@@ -1118,15 +1266,13 @@ function iniciar() {
   el.dialogoPrivacidade = document.getElementById("dialogo-privacidade");
   el.dialogoFontes = document.getElementById("dialogo-fontes");
   el.abrirPrivacidade = document.getElementById("abrir-privacidade");
-  el.abrirPrivacidade2 = document.getElementById("abrir-privacidade-2");
-  el.abrirDelegacias = document.getElementById("abrir-delegacias");
-  el.abrirDelegacias2 = document.getElementById("abrir-delegacias-2");
+  el.abrirPanico = document.getElementById("abrir-panico");
   el.abrirFontes = document.getElementById("abrir-fontes");
-  el.abrirFontes2 = document.getElementById("abrir-fontes-2");
   el.switchHistorico = document.getElementById("switch-historico");
-  el.resumoPrivacidade = document.getElementById("resumo-privacidade");
   el.apagarConversa = document.getElementById("apagar-conversa");
   el.notaApagar = document.getElementById("nota-apagar");
+  el.apagarCriarPasta = document.getElementById("apagar-criar-pasta");
+  el.abrirCofre = document.getElementById("abrir-cofre");
   el.abrirContexto = document.getElementById("abrir-contexto");
   el.fecharContexto = document.getElementById("fechar-contexto");
   el.contexto = document.getElementById("contexto");
@@ -1134,6 +1280,14 @@ function iniciar() {
   el.fontesData = document.getElementById("fontes-data");
   el.fontesIndice = document.getElementById("fontes-indice");
   el.fontesStatus = document.getElementById("fontes-status");
+  el.anexar = document.getElementById("anexar");
+  el.anexoArquivo = document.getElementById("anexo-arquivo");
+  el.anexoPrevia = document.getElementById("anexo-previa");
+  el.anexoPreviaImg = document.getElementById("anexo-previa-img");
+  el.anexoPreviaNome = document.getElementById("anexo-previa-nome");
+  el.anexoRemover = document.getElementById("anexo-remover");
+  el.anexoErro = document.getElementById("anexo-erro");
+  el.placeholderPadrao = el.campo.placeholder;
 
   const preferencias = lerPreferencias();
   estado.historico = preferencias.historico;
@@ -1147,13 +1301,47 @@ function iniciar() {
     fecharDialogo,
     anunciar,
   });
-  el.abrirDelegacias.addEventListener("click", () => painelDelegacias.abrir());
-  el.abrirDelegacias2.addEventListener("click", () => {
-    if (document.body.classList.contains("contexto-aberto")) fecharContexto();
-    painelDelegacias.abrir();
+  // Botão Delegacias do topo (e qualquer outro com data-abrir-delegacias).
+  document.addEventListener("click", (evento) => {
+    if (evento.target.closest("[data-abrir-delegacias]")) painelDelegacias.abrir();
   });
 
-  preencherExemplos();
+  criarPermissaoLocalizacao({
+    estado: document.getElementById("localizacao-estado"),
+    botao: document.getElementById("localizacao-pedir"),
+    nota: document.getElementById("localizacao-nota"),
+    dialogo: el.dialogoPrivacidade,
+  });
+
+  pastaSegura = criarPastaSegura({
+    dialogo: document.getElementById("dialogo-cofre"),
+    abrirDialogo,
+    fecharDialogo,
+    obterConversa: () => ({ mensagens: estado.mensagens, fatos: fatosAtuais() }),
+    anunciar,
+  });
+  el.abrirCofre.addEventListener("click", () => {
+    if (document.body.classList.contains("contexto-aberto")) fecharContexto({ devolverFoco: false });
+    pastaSegura.abrir();
+  });
+
+  const painelPanico = criarPainelPanico({
+    dialogo: document.getElementById("dialogo-panico"),
+    slot: document.getElementById("panico-audios"),
+    sair: document.getElementById("panico-sair"),
+    microfone: document.getElementById("panico-mic"),
+    microfoneTexto: document.getElementById("panico-mic-texto"),
+    aviso: document.getElementById("panico-mic-aviso"),
+    abrirDialogo,
+    fecharDialogo,
+    anunciar,
+    emitir: (nome, detail) => document.dispatchEvent(new CustomEvent(nome, { detail })),
+  });
+  el.abrirPanico.addEventListener("click", () => {
+    if (document.body.classList.contains("contexto-aberto")) fecharContexto();
+    painelPanico.abrir();
+  });
+
   sincronizarPrivacidade();
   definirData("");
   ligarEventos();

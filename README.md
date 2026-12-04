@@ -354,6 +354,9 @@ código quando a variável não existe.
 | `OPENROUTER_ZDR` | `true` | Preferência `provider.zdr` (zero data retention). |
 | `OPENROUTER_SITE_URL` | vazio | Cabeçalho opcional `HTTP-Referer`. |
 | `OPENROUTER_APP_NAME` | vazio | Cabeçalho opcional `X-Title`. |
+| `VISION_PROVIDER` | `auto` | Agente de Visão (`POST /chat/imagem`): `auto` usa o OpenRouter quando `LLM_PROVIDER=openrouter` e a leitura simulada nos demais casos; `mock`, `openrouter` ou `desligado`. |
+| `OPENROUTER_VISION_MODEL` | `openai/gpt-4o-mini` | Modelo com entrada de imagem usado pela Visão; recebe a foto sem metadados e com `data_collection`/`zdr` do OpenRouter. |
+| `VISION_TIMEOUT` | `60` | Timeout em segundos da leitura de uma foto. |
 | `MULTIAGENT_ENABLED` | `false` | Liga a UI ao fluxo durável (`/api/v1`). `/chat` continua atendendo. |
 | `RESUMABLE_CONVERSATIONS_ENABLED` | `false` | Permite retomar conversa em nova abertura. |
 | `WEB_SEARCH_ENABLED` | `false` | Pesquisa web opcional. Desligada, `buscar()` levanta erro. |
@@ -449,6 +452,11 @@ permanecem **PENDENTES**. Os números de `docs/08` são metas, não resultados.
   banco, busca ou LLM.
 - **UI:** a barra lateral repete o aviso de não substituição e orienta a não
   informar nome, CPF, endereço, telefone ou documentos.
+- **Fotos (Agente de Visão):** a foto não é gravada nem registrada em log; os
+  metadados (EXIF/GPS) saem antes do envio ao modelo; o texto lido passa por
+  `redact_pii` e a Segurança avalia só as palavras da usuária. Guardar a foto é
+  escolha da pessoa, na Pasta segura do próprio aparelho, criptografada e com
+  SHA-256 da imagem no relatório. Demonstração: `uv run python scripts/demo_visao.py`.
 - **Observabilidade:** `create_app` instala `RequestContextMiddleware` e
   `SecurityHeadersMiddleware`; `X-Request-ID` é propagado e há teste de API.
   Ainda não há sink de retenção de logs nem execução ao vivo aqui.
