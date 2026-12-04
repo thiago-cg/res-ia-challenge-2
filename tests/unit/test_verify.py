@@ -381,6 +381,7 @@ def test_ambiguous_judge_signature_raises_before_calling() -> None:
 
     assert calls == []
 
+
 # ---------------------------------------------------------------------------
 # G1 (citação completa): citation coverage gap
 #
@@ -449,8 +450,7 @@ def _coverage_case(name: str, payload: dict) -> CoverageCase:
     answer = Answer(
         resposta=output.resposta,
         citacoes=[
-            _citation_for(by_id[cited.device_id], cited.afirmacao)
-            for cited in output.citacoes
+            _citation_for(by_id[cited.device_id], cited.afirmacao) for cited in output.citacoes
         ],
         proximos_passos=list(output.proximos_passos),
         encaminhamentos=[dict(item) for item in output.encaminhamentos],
@@ -470,8 +470,7 @@ _LMP_ART16_A = {
     "id": "lmp/art16-a",
     "citacao": "Lei nº 11.340/2006, art. 16-A",
     "texto_literal": (
-        "O juiz poderá determinar o afastamento do agressor do lar pelo prazo "
-        "de doze meses."
+        "O juiz poderá determinar o afastamento do agressor do lar pelo prazo de doze meses."
     ),
     "vigencia": "vigente",
 }
@@ -480,8 +479,7 @@ _CPP_ART38_PAR2 = {
     "id": "cpp/art38/par2",
     "citacao": "Código de Processo Penal, art. 38, § 2º",
     "texto_literal": (
-        "O prazo para a prática do ato processual será contado na forma deste "
-        "parágrafo."
+        "O prazo para a prática do ato processual será contado na forma deste parágrafo."
     ),
     "vigencia": "vigente",
 }
@@ -490,8 +488,7 @@ _CP_ART103_PAR_UNICO = {
     "id": "cp/art103/par-unico",
     "citacao": "Código Penal, art. 103, parágrafo único",
     "texto_literal": (
-        "O prazo da prescrição é reduzido quando o agente é menor de vinte e "
-        "um anos."
+        "O prazo da prescrição é reduzido quando o agente é menor de vinte e um anos."
     ),
     "vigencia": "vigente",
 }
@@ -566,8 +563,7 @@ BARE_NORM_MENTION = {
             {
                 "device_id": "lmp/art16-a",
                 "afirmacao": (
-                    "A Lei Maria da Penha protege a mulher em situação de "
-                    "violência doméstica."
+                    "A Lei Maria da Penha protege a mulher em situação de violência doméstica."
                 ),
             }
         ],
@@ -583,8 +579,7 @@ ARTICLE_FAMILY_CITED = {
             "id": "lmp/art22",
             "citacao": "Lei nº 11.340/2006, art. 22",
             "texto_literal": (
-                "Constituem medidas protetivas de urgência as previstas nos "
-                "incisos deste artigo."
+                "Constituem medidas protetivas de urgência as previstas nos incisos deste artigo."
             ),
             "vigencia": "vigente",
         },
@@ -592,8 +587,7 @@ ARTICLE_FAMILY_CITED = {
             "id": "lmp/art22/cpt/inc3",
             "citacao": "Lei nº 11.340/2006, art. 22, inciso III",
             "texto_literal": (
-                "Proibir o agressor de entrar em contato com a ofendida por "
-                "qualquer meio."
+                "Proibir o agressor de entrar em contato com a ofendida por qualquer meio."
             ),
             "vigencia": "vigente",
         },
@@ -604,8 +598,7 @@ ARTICLE_FAMILY_CITED = {
             {
                 "device_id": "lmp/art22/cpt/inc3",
                 "afirmacao": (
-                    "O art. 22, inciso III, prevê a proibição de contato com a "
-                    "ofendida."
+                    "O art. 22, inciso III, prevê a proibição de contato com a ofendida."
                 ),
             }
         ],
@@ -627,8 +620,7 @@ SAME_NUMBER_TWO_NORMS = {
             "id": "lmp/art22",
             "citacao": "Lei nº 11.340/2006, art. 22",
             "texto_literal": (
-                "Constituem medidas protetivas de urgência as previstas nos "
-                "incisos deste artigo."
+                "Constituem medidas protetivas de urgência as previstas nos incisos deste artigo."
             ),
             "vigencia": "vigente",
         },
@@ -771,6 +763,7 @@ def test_device_trimmed_from_context_never_triggers_gap() -> None:
     assert _gap_issues(result) == []
     assert result.action == "accept"
 
+
 # ---------------------------------------------------------------------------
 # 1.4b (achado 1 do avaliador do 1.4): no false coverage gap for a device the
 # real prompt trimmed by the token budget.
@@ -816,9 +809,8 @@ def _ids_from_module(
 
     helper = prompt_module.rendered_device_ids
     parameters = inspect.signature(helper).parameters
-    accepts_framing = (
-        {"pergunta", "fatos", "subperguntas"} <= set(parameters)
-        or any(item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters.values())
+    accepts_framing = {"pergunta", "fatos", "subperguntas"} <= set(parameters) or any(
+        item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters.values()
     )
     if accepts_framing:
         return helper(

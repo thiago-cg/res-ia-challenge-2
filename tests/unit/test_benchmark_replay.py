@@ -22,6 +22,8 @@ from typing import Any
 
 import httpx
 import pytest
+
+from scripts import _evalutil
 from scripts.benchmark_replay import (
     GenEvent,
     ReplayConfig,
@@ -35,8 +37,6 @@ from scripts.benchmark_replay import (
 from scripts.benchmark_replay import (
     main as replay_main,
 )
-
-from scripts import _evalutil
 from src.api.main import LegalRAGPipeline
 from src.config import Settings
 from src.contracts import RetrievedDevice

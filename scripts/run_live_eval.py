@@ -199,9 +199,7 @@ def resolve_settings(
     """
 
     dense_backend = args.dense_backend or "pgvector"
-    dimensions = (
-        args.embedding_dimensions if args.embedding_dimensions is not None else 1024
-    )
+    dimensions = args.embedding_dimensions if args.embedding_dimensions is not None else 1024
     if dimensions <= 0:
         raise SetupError("--embedding-dimensions deve ser > 0")
 
@@ -236,9 +234,7 @@ def resolve_settings(
         provider_only = args.provider_only if args.provider_only is not None else ""
         if args.provider_only is not None:
             explicit.append("openrouter_provider_only")
-        min_interval = (
-            args.min_interval if args.min_interval is not None else DEFAULT_MIN_INTERVAL
-        )
+        min_interval = args.min_interval if args.min_interval is not None else DEFAULT_MIN_INTERVAL
         if min_interval < 0:
             raise SetupError("--min-interval deve ser >= 0")
         if args.min_interval is not None:
@@ -252,8 +248,7 @@ def resolve_settings(
             }
         )
     elif any(
-        value is not None
-        for value in (args.model, args.provider_only, args.zdr, args.min_interval)
+        value is not None for value in (args.model, args.provider_only, args.zdr, args.min_interval)
     ):
         print(
             "aviso: --model/--provider-only/--zdr/--min-interval sao ignorados no "
@@ -366,8 +361,7 @@ def aggregate_retrieval(
     answerable = [(question, row) for question, row in pairs if is_answerable(question)]
 
     recall_values = [
-        recall_at_k(list(row["retrieved"]), question.device_ids, K)
-        for question, row in answerable
+        recall_at_k(list(row["retrieved"]), question.device_ids, K) for question, row in answerable
     ]
     article_values = [
         article_recall_at_k(list(row["retrieved"]), question.device_ids, K)
@@ -594,12 +588,8 @@ def build_meta(
     else:
         artifacts_meta["relatorio"] = str(artifacts.out)
         artifacts_meta["sidecar"] = str(artifacts.jsonl)
-        nao_medido.append(
-            "custos em USD: openrouter/free nao devolve preco por token no caminho"
-        )
-        nao_medido.append(
-            "efeito causal do prompt v3: a rodada nao tem braco alternativo"
-        )
+        nao_medido.append("custos em USD: openrouter/free nao devolve preco por token no caminho")
+        nao_medido.append("efeito causal do prompt v3: a rodada nao tem braco alternativo")
         nao_medido.append(
             "latencia por etapa: o harness agrega o total por pergunta; E4.3 mede por etapa"
         )
@@ -851,9 +841,7 @@ def main(
         qids = [item.strip() for item in args.qids.split(",")] if args.qids else None
         selected = select_cohort(questions, split=args.split, limit=args.limit, qids=qids)
         if not selected:
-            raise SetupError(
-                f"coorte vazia (split={args.split}, limit={args.limit}, qids={qids})"
-            )
+            raise SetupError(f"coorte vazia (split={args.split}, limit={args.limit}, qids={qids})")
         cohort = Cohort(split=args.split, limit=args.limit, questions=tuple(selected))
 
         factory = pipeline_factory or _default_pipeline
@@ -874,9 +862,7 @@ def main(
 
         started = time.perf_counter()
         if args.mode == "retrieval":
-            rows, aggregates = run_retrieval(
-                pipeline, cohort.questions, run_id=artifacts.run_id
-            )
+            rows, aggregates = run_retrieval(pipeline, cohort.questions, run_id=artifacts.run_id)
             duration_s = time.perf_counter() - started
             _write_jsonl(artifacts.jsonl, rows)
             _write_json(artifacts.out, aggregates)

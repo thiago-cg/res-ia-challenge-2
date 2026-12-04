@@ -1244,9 +1244,7 @@ class ProductionDenseSpy:
     def __init__(self) -> None:
         self.calls: list[tuple[str, int, date | None]] = []
 
-    def search(
-        self, query: str, limit: int, data_fato: date | None = None
-    ) -> list[dict[str, Any]]:
+    def search(self, query: str, limit: int, data_fato: date | None = None) -> list[dict[str, Any]]:
         self.calls.append((query, limit, data_fato))
         index = _index_of(query)
         return [_hit(device_id) for device_id in [*_distractors(index), _gold(index)]]
@@ -1258,9 +1256,7 @@ class ProductionFtsSpy:
     def __init__(self) -> None:
         self.calls: list[tuple[str, int, date | None]] = []
 
-    def search(
-        self, query: str, limit: int, data_fato: date | None = None
-    ) -> list[dict[str, Any]]:
+    def search(self, query: str, limit: int, data_fato: date | None = None) -> list[dict[str, Any]]:
         self.calls.append((query, limit, data_fato))
         return [_hit(device_id) for device_id in reversed(_distractors(_index_of(query)))]
 
@@ -1511,9 +1507,7 @@ def test_sidecar_do_single_agent_guarda_a_latencia_por_etapa() -> None:
 
     pipeline, _, _, _ = production_pool_pipeline(count=1)
 
-    trace = make_eval_pipeline(pipeline)(
-        {"id": "q000", "pergunta": _e33_question()}
-    ).trace
+    trace = make_eval_pipeline(pipeline)({"id": "q000", "pergunta": _e33_question()}).trace
 
     assert isinstance(trace, Mapping)
     assert "latency_ms" not in (trace.get("nao_disponivel") or {})
@@ -1526,5 +1520,3 @@ def test_sidecar_do_single_agent_guarda_a_latencia_por_etapa() -> None:
     # Unicas duas que o caminho nao separa: None, com motivo no relatorio.
     assert validated.latency_ms.embed is None
     assert validated.latency_ms.fuse is None
-
-

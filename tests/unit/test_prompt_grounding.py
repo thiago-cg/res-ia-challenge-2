@@ -25,9 +25,7 @@ DECORATIVE_ANCHOR = "nao sustenta nenhuma afirmacao"
 
 def _fold(text: str) -> str:
     decomposed = unicodedata.normalize("NFKD", text)
-    without_accents = "".join(
-        char for char in decomposed if not unicodedata.combining(char)
-    )
+    without_accents = "".join(char for char in decomposed if not unicodedata.combining(char))
     return " ".join(without_accents.lower().split())
 
 
@@ -130,6 +128,7 @@ def test_system_prompt_evidence_written_under_agwork() -> None:
     assert COMPLETENESS_ANCHOR in folded
     assert DECORATIVE_ANCHOR in folded
 
+
 # ---------------------------------------------------------------------------
 # 1.4b (achado 1 do avaliador do 1.4): the rendered-context helper must know
 # the REAL framing.
@@ -219,9 +218,8 @@ def _ids_from_module(
 
     helper = prompt_module.rendered_device_ids
     parameters = inspect.signature(helper).parameters
-    accepts_framing = (
-        {"pergunta", "fatos", "subperguntas"} <= set(parameters)
-        or any(item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters.values())
+    accepts_framing = {"pergunta", "fatos", "subperguntas"} <= set(parameters) or any(
+        item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters.values()
     )
     if accepts_framing:
         return helper(
@@ -412,4 +410,3 @@ def test_rendered_ids_match_the_prompt_on_the_small_budget_case() -> None:
 
     assert len(prompt_ids) == 4
     assert module_ids == prompt_ids, _parity_message(prompt_ids, module_ids)
-

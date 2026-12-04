@@ -539,9 +539,7 @@ def test_guard_uses_the_real_fallback_text_and_ignores_abstention() -> None:
     )
 
 
-def test_dry_run_replaces_the_real_llm(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_dry_run_replaces_the_real_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     questions = write_questions(
         tmp_path / "questions.jsonl",
         [question_payload("q1", gold=["lmp/art1"])],
@@ -650,11 +648,13 @@ def test_limit_reaches_the_written_artifact(tmp_path: Path) -> None:
             question_payload("q3", gold=["lmp/art3"]),
         ],
     )
-    pipeline = FakeRetrieval({
-        "q1": FakeEvidence(retrieved_ids=("lmp/art1",), pools={"dense": ("lmp/art1",)}),
-        "q2": FakeEvidence(retrieved_ids=("lmp/art2",), pools={"dense": ("lmp/art2",)}),
-        "q3": FakeEvidence(retrieved_ids=("lmp/art3",), pools={"dense": ("lmp/art3",)}),
-    })
+    pipeline = FakeRetrieval(
+        {
+            "q1": FakeEvidence(retrieved_ids=("lmp/art1",), pools={"dense": ("lmp/art1",)}),
+            "q2": FakeEvidence(retrieved_ids=("lmp/art2",), pools={"dense": ("lmp/art2",)}),
+            "q3": FakeEvidence(retrieved_ids=("lmp/art3",), pools={"dense": ("lmp/art3",)}),
+        }
+    )
 
     code = main(
         [
@@ -736,9 +736,7 @@ def test_select_cohort_filters_split_qids_and_limit(tmp_path: Path) -> None:
         "d1",
         "d2",
     ]
-    assert [item.id for item in select_cohort(questions, split="dev", qids=["d2"])] == [
-        "d2"
-    ]
+    assert [item.id for item in select_cohort(questions, split="dev", qids=["d2"])] == ["d2"]
     assert len(select_cohort(questions, split="all")) == 4
 
 

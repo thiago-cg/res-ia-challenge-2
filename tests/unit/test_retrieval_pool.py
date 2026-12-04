@@ -198,11 +198,7 @@ def test_recuperar_expoe_pools_na_forma_exata_e_na_ordem_da_fusao() -> None:
     assert com_pools.pools["fts"] == ("f1", "d2")
     assert com_pools.pools["fused"] == ("d2", "d1", "f1")
     assert all(isinstance(ids, tuple) for ids in com_pools.pools.values())
-    assert all(
-        isinstance(device_id, str)
-        for ids in com_pools.pools.values()
-        for device_id in ids
-    )
+    assert all(isinstance(device_id, str) for ids in com_pools.pools.values() for device_id in ids)
     # O pool e evidencia: nao desloca a selecao nem o retrieved_ids.
     assert com_pools.retrieved_ids == ("d2", "d1", "f1")
     assert com_pools.retrieved_ids == sem_pools.retrieved_ids
@@ -339,6 +335,3 @@ def test_caminho_target_nao_reporta_pool() -> None:
 
     assert coletor.chamadas == []
     assert [item.device_id for item in result] == ["q1", "q2"]
-
-
-

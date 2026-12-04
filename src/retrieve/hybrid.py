@@ -164,12 +164,8 @@ def _fallback_candidates(
 
     best: dict[PairKey, RetrievedDevice] = {}
     for subquestion in subquestions:
-        dense_raw = list(dense.search(subquestion, per_search_limit, data_fato))[
-            :per_search_limit
-        ]
-        fts_raw = list(fts.search(subquestion, per_search_limit, data_fato))[
-            :per_search_limit
-        ]
+        dense_raw = list(dense.search(subquestion, per_search_limit, data_fato))[:per_search_limit]
+        fts_raw = list(fts.search(subquestion, per_search_limit, data_fato))[:per_search_limit]
         dense_hits = [_as_retrieved(item) for item in dense_raw]
         fts_hits = [_as_retrieved(item) for item in fts_raw]
 

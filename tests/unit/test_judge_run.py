@@ -1522,8 +1522,12 @@ def test_dry_run_nao_sobrescreve_artefato_de_rodada_real() -> None:
     assert real_meta.read_text(encoding="utf-8") == meta_antes, "meta real sobrescrito"
     assert real_painel.read_text(encoding="utf-8") == painel_antes, "painel real sobrescrito"
     assert real_julgado.read_text(encoding="utf-8") == julgado_antes, "julgado real sobrescrito"
-    for sufixo in (".dryrun.judge.meta.json", ".dryrun.judge.md", ".dryrun.judge.calibracao.json",
-                   ".dryrun.judged.jsonl"):
+    for sufixo in (
+        ".dryrun.judge.meta.json",
+        ".dryrun.judge.md",
+        ".dryrun.judge.calibracao.json",
+        ".dryrun.judged.jsonl",
+    ):
         assert (case / "runs" / f"{RUN_ID}{sufixo}").is_file(), sufixo
     assert _meta(case, dry=True)["juiz"]["dry_run"] is True
 

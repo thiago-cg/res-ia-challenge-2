@@ -341,6 +341,7 @@ def test_never_logs_prompt_or_credentials(caplog: pytest.LogCaptureFixture) -> N
     assert "sk-super-secret" not in caplog.text
     assert "pergunta confidencial" not in caplog.text
 
+
 # --------------------------------------------------------------------------- E3.2
 
 
@@ -590,4 +591,3 @@ def test_the_complete_contract_is_unchanged() -> None:
         assert list(parameters)[:4] == ["self", "system", "user", "timeout"]
         assert parameters["timeout"].kind is inspect.Parameter.KEYWORD_ONLY
         assert parameters["timeout"].default == 30
-

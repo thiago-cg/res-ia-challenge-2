@@ -266,9 +266,7 @@ def test_p1_with_partial_pool_is_suppressed_and_declared() -> None:
         if index < 2:
             dense = retrieved + gold + distractors(39, start=7000 + index * 40)
             tr = trace(trace_pool(dense))
-        records.append(
-            rec(f"q{index:03d}", gold=gold, retrieved=retrieved, citacoes=[], trace=tr)
-        )
+        records.append(rec(f"q{index:03d}", gold=gold, retrieved=retrieved, citacoes=[], trace=tr))
 
     _, code, payload, _ = run_case("d2b_p1_pool_parcial.jsonl", records)
 
@@ -293,9 +291,7 @@ def test_p1_evidence_reports_partial_coverage() -> None:
         if index < 12:
             dense = retrieved + gold + distractors(39, start=7600 + index * 40)
             tr = trace(trace_pool(dense))
-        records.append(
-            rec(f"q{index:03d}", gold=gold, retrieved=retrieved, citacoes=[], trace=tr)
-        )
+        records.append(rec(f"q{index:03d}", gold=gold, retrieved=retrieved, citacoes=[], trace=tr))
 
     _, code, payload, _ = run_case("d2c_p1_pool_parcial_12_de_15.jsonl", records)
 
@@ -305,9 +301,7 @@ def test_p1_evidence_reports_partial_coverage() -> None:
     assert p1["evidencia"]["n_efetivo"] == 12
     assert p1["evidencia"]["n_respondiveis"] == 15
     assert p1["evidencia"]["parcial"] is True
-    assert "trace.retrieval.pool (parcial)" in {
-        item["campo"] for item in payload["nao_medido"]
-    }
+    assert "trace.retrieval.pool (parcial)" in {item["campo"] for item in payload["nao_medido"]}
 
 
 def test_p1_indexing_when_pool_misses_gold() -> None:

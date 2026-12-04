@@ -58,9 +58,7 @@ class CachedEncoder:
         return self.inner.encode_documents(texts)
 
 
-def run_arm(
-    pipeline: LegalRAGPipeline, questions: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def run_arm(pipeline: LegalRAGPipeline, questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for index, question in enumerate(questions, start=1):
         started = time.perf_counter()

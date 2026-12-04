@@ -247,9 +247,7 @@ def com_identidade(
     pool_medido = isinstance(retrieval, Mapping) and bool(retrieval.get("pool"))
     if not pool_medido:
         usou_trail = isinstance(out.get("agents"), Mapping)
-        motivos.setdefault(
-            "retrieval.pool", MOTIVO_TRAIL_POOL if usou_trail else MOTIVO_POOL
-        )
+        motivos.setdefault("retrieval.pool", MOTIVO_TRAIL_POOL if usou_trail else MOTIVO_POOL)
     if out.get("context") is None:
         motivos.setdefault("context", MOTIVO_CONTEXT)
     if not _latencia_medida(out.get("latency_ms")):

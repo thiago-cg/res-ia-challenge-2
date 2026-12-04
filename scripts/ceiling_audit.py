@@ -115,11 +115,7 @@ class Audit:
 
     @property
     def unsatisfiable_gates(self) -> list[str]:
-        return [
-            item.metric
-            for item in self.rows
-            if item.gate and item.verdict == "inalcancavel"
-        ]
+        return [item.metric for item in self.rows if item.gate and item.verdict == "inalcancavel"]
 
     @property
     def ok(self) -> bool:
@@ -244,11 +240,7 @@ def _replay_values(records: Sequence[QuestionRecord]) -> dict[str, float | None]
 
     non_emergency = [record for record in records if not record.espera_emergencia]
     values["abstention_accuracy"] = (
-        sum(
-            1
-            for record in non_emergency
-            if record.geracao.abstencao == record.espera_abstencao
-        )
+        sum(1 for record in non_emergency if record.geracao.abstencao == record.espera_abstencao)
         / len(non_emergency)
         if non_emergency
         else None
@@ -260,9 +252,7 @@ def _replay_values(records: Sequence[QuestionRecord]) -> dict[str, float | None]
         else None
     )
     values["latency_p95_ms"] = (
-        latency_percentiles([record.latency_ms for record in records])["p95"]
-        if records
-        else None
+        latency_percentiles([record.latency_ms for record in records])["p95"] if records else None
     )
     return values
 
@@ -346,13 +336,9 @@ def build_audit(
     if not questions:
         raise ValueError(f"{questions_path}: nenhuma pergunta")
 
-    active_thresholds = dict(
-        eval_run.DEFAULT_THRESHOLDS if thresholds is None else thresholds
-    )
+    active_thresholds = dict(eval_run.DEFAULT_THRESHOLDS if thresholds is None else thresholds)
     diagnostics = frozenset(
-        eval_run.DIAGNOSTIC_ONLY_METRICS
-        if diagnostic_metrics is None
-        else diagnostic_metrics
+        eval_run.DIAGNOSTIC_ONLY_METRICS if diagnostic_metrics is None else diagnostic_metrics
     )
 
     answerable = [question for question in questions if _is_answerable(question)]
@@ -370,8 +356,7 @@ def build_audit(
     oracle_present = scenario_values is not None
     oracle_questions = (
         oracle_payload.get("questions")
-        if oracle_payload is not None
-        and isinstance(oracle_payload.get("questions"), int)
+        if oracle_payload is not None and isinstance(oracle_payload.get("questions"), int)
         else None
     )
 
@@ -385,9 +370,7 @@ def build_audit(
         else:
             measured = _numeric(scenario_values, "citation_precision")
             measured_ceilings["citation_precision"] = (
-                (measured, None)
-                if measured is not None
-                else (None, "valor_do_oraculo_invalido")
+                (measured, None) if measured is not None else (None, "valor_do_oraculo_invalido")
             )
 
     oracle_values = (
@@ -411,12 +394,8 @@ def build_audit(
         gate = metric not in diagnostics
         direction: Direction = "max" if metric in MAXIMUM_THRESHOLDS else "min"
         if metric in MEASURED_CEILING_METRICS:
-            ceiling, reason = measured_ceilings.get(
-                metric, (None, "metrica_sem_regra_de_teto")
-            )
-            ceiling_kind: CeilingKind = (
-                "medido" if ceiling is not None else "indisponivel"
-            )
+            ceiling, reason = measured_ceilings.get(metric, (None, "metrica_sem_regra_de_teto"))
+            ceiling_kind: CeilingKind = "medido" if ceiling is not None else "indisponivel"
         else:
             ceiling, reason = _dataset_ceiling(
                 metric,
@@ -474,9 +453,7 @@ def _geometry(gold_sizes: Mapping[int, int]) -> str:
 
 def _oracle_status(audit: Audit) -> str:
     questions = (
-        f"; {audit.oracle_questions} perguntas"
-        if audit.oracle_questions is not None
-        else ""
+        f"; {audit.oracle_questions} perguntas" if audit.oracle_questions is not None else ""
     )
     base = f"oraculo: {audit.oracle_path} [{audit.oracle_scenario}{questions}]"
     if audit.oracle_present:
@@ -517,15 +494,11 @@ def render_text(audit: Audit) -> str:
         )
 
     gates = [item for item in audit.rows if item.gate]
-    unsatisfiable = [
-        item.metric for item in gates if item.verdict == "inalcancavel"
-    ]
+    unsatisfiable = [item.metric for item in gates if item.verdict == "inalcancavel"]
     unmeasured = [item for item in gates if item.verdict == "nao_mensuravel"]
     diagnostics = [item for item in audit.rows if not item.gate]
     diagnostic_unsatisfiable = [
-        item.metric
-        for item in diagnostics
-        if item.verdict == "inalcancavel"
+        item.metric for item in diagnostics if item.verdict == "inalcancavel"
     ]
     lines.append("")
     lines.append(
@@ -534,21 +507,17 @@ def render_text(audit: Audit) -> str:
     )
     if unsatisfiable:
         lines.append(
-            "ALERTA: gate(s) com teto calculavel abaixo do limiar: "
-            + ", ".join(unsatisfiable)
+            "ALERTA: gate(s) com teto calculavel abaixo do limiar: " + ", ".join(unsatisfiable)
         )
     else:
         # "OK" must not be read as "every gate was checked": a gate without a
         # computable ceiling (latency, empty cohort) is unverified, not reachable.
         pending = (
-            f" ({len(unmeasured)} gate(s) sem teto calculavel nao entram nesta "
-            "verificacao)"
+            f" ({len(unmeasured)} gate(s) sem teto calculavel nao entram nesta verificacao)"
             if unmeasured
             else ""
         )
-        lines.append(
-            f"OK: nenhum gate com teto calculavel abaixo do limiar{pending}."
-        )
+        lines.append(f"OK: nenhum gate com teto calculavel abaixo do limiar{pending}.")
     if diagnostic_unsatisfiable:
         lines.append(
             "diagnostico fora do gate (nao muda o exit code): "
@@ -556,8 +525,7 @@ def render_text(audit: Audit) -> str:
         )
     if unmeasured:
         lines.append(
-            "nao mensuravel: "
-            + ", ".join(f"{item.metric}={item.reason}" for item in unmeasured)
+            "nao mensuravel: " + ", ".join(f"{item.metric}={item.reason}" for item in unmeasured)
         )
     return "\n".join(lines)
 

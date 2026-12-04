@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 import scripts.offline_sweep as offline_sweep
 from scripts.offline_sweep import (
     SEED,
@@ -42,7 +43,6 @@ from scripts.offline_sweep import (
     select,
     threshold_is_reachable,
 )
-
 from src.contracts import RetrievedDevice
 from src.retrieve.expand import dedupe_by_artigo
 from src.retrieve.hybrid import DEFAULT_LEXICAL_WEIGHT, DEFAULT_RRF_K

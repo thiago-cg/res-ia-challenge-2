@@ -420,9 +420,7 @@ def get_llm(settings: object, *, model: str | None = None) -> LLMClient:
             site_url=str(getattr(settings, "openrouter_site_url", "") or ""),
             app_name=str(getattr(settings, "openrouter_app_name", "") or ""),
             provider_only=str(getattr(settings, "openrouter_provider_only", "") or ""),
-            data_collection=str(
-                getattr(settings, "openrouter_data_collection", "deny") or "deny"
-            ),
+            data_collection=str(getattr(settings, "openrouter_data_collection", "deny") or "deny"),
             zdr=None if zdr is None else bool(zdr),
             min_interval=_min_interval(settings),
         )

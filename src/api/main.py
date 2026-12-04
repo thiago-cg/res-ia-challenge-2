@@ -478,9 +478,7 @@ class LegalRAGPipeline:
         """
 
         timings: dict[str, float] = {}
-        result, pools = self._answer_with_pools(
-            message, facts, coletar_pools=True, timings=timings
-        )
+        result, pools = self._answer_with_pools(message, facts, coletar_pools=True, timings=timings)
         trace: dict[str, Any] = {}
         if pools is not None:
             trace["retrieval"] = {"pool": {fonte: list(ids) for fonte, ids in pools.items()}}
@@ -540,9 +538,7 @@ class LegalRAGPipeline:
         asks for the per-source lists as evidence; nothing retrieved changes.
         """
 
-        recuperacao = recuperar(
-            message, facts, self.deps_recuperacao(coletar_pools=coletar_pools)
-        )
+        recuperacao = recuperar(message, facts, self.deps_recuperacao(coletar_pools=coletar_pools))
         return Evidence(
             devices=tuple(recuperacao.devices),
             facts=recuperacao.facts,

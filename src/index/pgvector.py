@@ -93,9 +93,7 @@ def dense_search(
         # requested by the caller is silently truncated by the index.  `false` (session
         # scope, not transaction scope) is deliberate: it also works on an autocommit
         # connection, and a reused connection keeps the higher recall for its searches.
-        cur.execute(
-            "SELECT set_config('hnsw.ef_search', %s, false)", (str(ef_search),)
-        )
+        cur.execute("SELECT set_config('hnsw.ef_search', %s, false)", (str(ef_search),))
         cur.execute(sql, params)
         rows = cur.fetchall()
     return [_search_hit(row, "dense") for row in rows]

@@ -1,4 +1,4 @@
-﻿"""E5.1c: a profundidade pedida precisa chegar ao HNSW do pgvector.
+"""E5.1c: a profundidade pedida precisa chegar ao HNSW do pgvector.
 
 O pgvector para a varredura HNSW em `hnsw.ef_search` (default 40) e devolve menos linhas do
 que o `LIMIT` pede â€” medido: `dense_search(limit=200)` devolvia 37,6 em mÃ©dia.  A profundidade
@@ -80,4 +80,3 @@ def test_dense_search_continua_devolvendo_as_linhas() -> None:
     hits = dense_search(Conn(), [0.5, 0.25], limit=200)
 
     assert [hit.device_id for hit in hits] == ["lmp/art22"]
-
