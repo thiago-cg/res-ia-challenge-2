@@ -174,6 +174,16 @@ def _parse_facts(raw_facts: object, base: QueryFacts) -> QueryFacts:
     return QueryFacts.model_validate(data)
 
 
+#: Texto que a regra de denunci* anexa.  A Súmula 542 trata do mesmo dispositivo,
+#: então os gatilhos do item 1.3b reusam ESTE texto em vez de escrever um próprio: é
+#: ele que leva a 542 ao posto 1 em q035/q037 (docs/reviews/rca-stj-sum-542.md §10).
+#: A duplicação literal com a regra 1 é deliberada -- o item 1.3b não altera regra
+#: existente --, e tests/unit/test_query.py pina que os dois textos são idênticos.
+_EXPANSAO_DA_ACAO_PENAL = (
+    "ação penal pública incondicionada representação prazo 12 meses "
+    "lesão corporal violência doméstica"
+)
+
 _LEGAL_EXPANSIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"\bden[úu]nci(?:a|ar|ou|ando)\b", re.IGNORECASE),
@@ -200,6 +210,61 @@ _LEGAL_EXPANSIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"amea[çc]", re.IGNORECASE),
         "crime de ameaça artigo 147 prazo para representação 12 meses violência doméstica",
+    ),
+    # Item 1.3b (docs/reviews/rca-stj-sum-542.md §10): ação penal é o mesmo
+    # dispositivo que a regra de denunci* já cobre, dito com outro vocabulário.
+    # Os gatilhos abaixo são a forma RESTRITA dos radicais da RCA -- cada
+    # restrição existe para não anexar vocabulário penal a uma frase que usa a
+    # mesma palavra em outro sentido (guardas em tests/unit/test_query.py:432,
+    # `test_gatilho_nao_dispara_fora_do_sentido_de_acao_penal`).  O texto anexado é
+    # o da regra 1: nenhum vocabulário novo é inventado, e o dedupe de
+    # expand_legal_query impede que uma pergunta que case as duas regras receba o
+    # mesmo texto duas vezes.  O que estas regras NÃO cobrem está declarado,
+    # medido, em docs/reviews/rca-stj-sum-542.md §10: 3+ espaços entre pronome e
+    # verbo; clínica com palavra interposta ("queixa no posto de saúde"); "queixa
+    # psiquiátrica"; sentidos não jurídicos de representar (empresa, ator, teatro,
+    # gráfico); "processo"/"ação" genéricos; e o plural "queixas", que não casa.
+    (
+        # "me/se/te/nos/lhe representar" é representação processual de si mesmo (pro
+        # se) ou de outro -- não a representação que condiciona a persecução penal.
+        # "representante/representativo" é a mesma família de sentido (quem
+        # representa quem).  O `\b` no lookbehind exige o pronome como palavra
+        # inteira: sem ele, palavra terminada em "te"/"nos"/"lhe" ("importante
+        # representar", "A parte representar...", "escolhe representar") seria
+        # cortada.  O `re` não aceita `\s+` em lookbehind, então 1 e 2 espaços
+        # entram como asserts separados -- 3+ espaços vaza (limitação declarada em
+        # docs/reviews/rca-stj-sum-542.md §10).
+        re.compile(
+            r"(?<!\b[mst]e\s)(?<!\b[mst]e\s\s)(?<!\bnos\s)(?<!\bnos\s\s)"
+            r"(?<!\blhe\s)(?<!\blhe\s\s)\brepresent(?!ante|ativ)\w*",
+            re.IGNORECASE,
+        ),
+        _EXPANSAO_DA_ACAO_PENAL,
+    ),
+    (
+        # A lista de sete radicais logo depois de "queixa" (com ou sem "de") é
+        # clínica, não a queixa que instaura a ação penal: dor, saúde, médica,
+        # clínica, dermatológica, ginecológica, psicológica; q036 diz só "queixa".
+        # Não cobre palavra interposta ("queixa no posto de saúde"), "psiquiátrica"
+        # nem o plural "queixas" -- limitações em docs/reviews/rca-stj-sum-542.md §10.
+        re.compile(
+            r"\bqueixa\b(?!\s+(?:de\s+)?(?:dor|sa[úu]de|m[ée]dic|cl[íi]nic|dermat|ginecol|psic))",
+            re.IGNORECASE,
+        ),
+        _EXPANSAO_DA_ACAO_PENAL,
+    ),
+    (
+        # Autorizar sozinho não basta: a autorização tem de recair sobre o processo
+        # (q038) ou a ação -- "autorizar o exame" e "autorizar o procedimento
+        # cirúrgico" ficam de fora.  As duas lookaheads formam um "e" sem depender
+        # da ordem das palavras -- o casamento é vazio, e expand_legal_query só usa
+        # pattern.search como booleano.  "processo"/"ação" genéricos ainda vazam
+        # (limitação declarada em docs/reviews/rca-stj-sum-542.md §10).
+        re.compile(
+            r"(?=[\s\S]*\bautoriz\w*)(?=[\s\S]*\b(?:processo|a[çc][ãa]o)\b)",
+            re.IGNORECASE,
+        ),
+        _EXPANSAO_DA_ACAO_PENAL,
     ),
 )
 

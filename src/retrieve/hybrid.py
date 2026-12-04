@@ -1,22 +1,32 @@
 """Hybrid retrieval: dense + FTS with RRF, or Qdrant BM25 on the target path.
 
 The fallback path never mixes embedding spaces: each subquestion runs a dense
-search and a lexical search, both capped at 50, and the two ranked lists are
-fused with Reciprocal Rank Fusion (``k=60``).  The target path delegates the
-lexical BM25 search to Qdrant (top 100 per subquestion); MaxSim rescoring is
-RET-04's job.  Both paths keep candidates keyed by ``(device_id,
+search and a lexical search, both capped at ``per_search_limit``, and the two
+ranked lists are fused with Reciprocal Rank Fusion (``k=60``).  The cap is a
+first-class input: production passes ``Settings.search_depth`` (200, the arm
+measured in docs/reviews/etapa4-sistema-vivo.md §4); the historical 50 stays
+exported as ``PER_SEARCH_LIMIT`` and as the default, so calls written before
+E5.1 keep the depth they were measured with.  The target path delegates the
+lexical BM25 search to Qdrant (top 100 per subquestion) and ignores the cap;
+MaxSim rescoring is RET-04's job.  Both paths keep candidates keyed by ``(device_id,
 norm_version_id)`` so different versions of the same device are never merged.
 """
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from datetime import date
 from typing import Any, Protocol
 
 from src.contracts import QueryPlan, RetrievedDevice
 
 DEFAULT_RRF_K = 60
+
+#: Historical per-source, per-subquestion depth.  Kept exported and used as the
+#: default of ``hybrid_search(per_search_limit=...)`` on purpose: sweeps and
+#: replays written before E5.1 were measured at 50 and must keep reproducing
+#: that number.  Production no longer relies on the constant - it passes
+#: ``Settings.search_depth`` (default 200) explicitly.
 PER_SEARCH_LIMIT = 50
 
 #: Weight of the lexical list inside the RRF sum.  Measured on 110
@@ -29,6 +39,12 @@ TARGET_BM25_LIMIT = 100
 DEFAULT_MAX_CANDIDATES = 150
 
 PairKey = tuple[str, int]
+
+#: Receives one ranked list per source, in the order the fusion uses it.
+#: "dense" and "fts" are the per-subquestion top ``per_search_limit``;
+#: "fused" is the RRF order.  Only device ids travel: never scores, norm
+#: versions or text.
+PoolCollector = Callable[[str, Sequence[str]], None]
 
 
 class DenseSearcher(Protocol):
@@ -84,21 +100,49 @@ def hybrid_search(
     data_fato: date | None = None,
     max_candidates: int = DEFAULT_MAX_CANDIDATES,
     lexical_weight: float = DEFAULT_LEXICAL_WEIGHT,
+    coleta: PoolCollector | None = None,
+    per_search_limit: int = PER_SEARCH_LIMIT,
 ) -> list[RetrievedDevice]:
     """Search every subquestion and return at most ``max_candidates`` devices.
 
     An empty result is a normal outcome (the caller abstains); no exception is
     raised for "nothing found".
+
+    ``per_search_limit`` is the depth of each source leg, per subquestion: it is
+    both what the searcher is asked for and the defensive truncation applied to
+    whatever the searcher returns.  The default stays ``PER_SEARCH_LIMIT`` (50)
+    so old calls and sweeps keep their measured depth; production passes
+    ``Settings.search_depth`` (200).  The target path does not use it.
+
+    ``coleta`` is optional and receives, once per subquestion in plan order,
+    ``(source, ids)`` for every list the fusion uses: ``dense`` and ``fts``
+    (top ``per_search_limit`` after the defensive truncation) and ``fused``
+    (the RRF order).
+    It is evidence, never input: the return value, its order and the later
+    per-article cap and rerank are identical with or without a collector.
+    Deliberately not collected: the final truncated list, scores, norm
+    versions and text.  The target path has no dense/fts legs and does not
+    fuse, so it reports nothing at all.
     """
 
     if max_candidates <= 0:
         raise ValueError("max_candidates must be positive")
+    if per_search_limit <= 0:
+        raise ValueError("per_search_limit must be positive")
 
     subquestions = list(plan.subperguntas) or [plan.consulta_juridica]
     if path == "target":
         best = _target_candidates(subquestions, qdrant, data_fato)
     elif path == "fallback":
-        best = _fallback_candidates(subquestions, dense, fts, data_fato, lexical_weight)
+        best = _fallback_candidates(
+            subquestions,
+            dense,
+            fts,
+            data_fato,
+            lexical_weight,
+            coleta,
+            per_search_limit=per_search_limit,
+        )
     else:
         raise ValueError(f"unknown retrieval path: {path!r}")
 
@@ -112,14 +156,16 @@ def _fallback_candidates(
     fts: FtsSearcher | None,
     data_fato: date | None,
     lexical_weight: float = DEFAULT_LEXICAL_WEIGHT,
+    coleta: PoolCollector | None = None,
+    per_search_limit: int = PER_SEARCH_LIMIT,
 ) -> dict[PairKey, RetrievedDevice]:
     if dense is None or fts is None:
         raise ValueError("fallback requires both dense and fts searchers")
 
     best: dict[PairKey, RetrievedDevice] = {}
     for subquestion in subquestions:
-        dense_raw = list(dense.search(subquestion, PER_SEARCH_LIMIT, data_fato))[:PER_SEARCH_LIMIT]
-        fts_raw = list(fts.search(subquestion, PER_SEARCH_LIMIT, data_fato))[:PER_SEARCH_LIMIT]
+        dense_raw = list(dense.search(subquestion, per_search_limit, data_fato))[:per_search_limit]
+        fts_raw = list(fts.search(subquestion, per_search_limit, data_fato))[:per_search_limit]
         dense_hits = [_as_retrieved(item) for item in dense_raw]
         fts_hits = [_as_retrieved(item) for item in fts_raw]
 
@@ -130,6 +176,10 @@ def _fallback_candidates(
             k=DEFAULT_RRF_K,
             weights=[1.0, lexical_weight],
         )
+        if coleta is not None:
+            coleta("dense", [item.device_id for item in dense_hits])
+            coleta("fts", [item.device_id for item in fts_hits])
+            coleta("fused", [key[0] for key, _ in fused])
 
         for key, score in fused:
             source_item = by_key[key]

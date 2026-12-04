@@ -13,6 +13,7 @@ uvicorn's access log would record query strings.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -63,7 +64,7 @@ from src.contracts import (
 from src.generate.fallback import abstain as fallback_abstain
 from src.generate.fallback import build_safe_answer
 from src.generate.llm import LLMClient, get_llm
-from src.generate.prompt import SYSTEM_PROMPT, build_user_prompt
+from src.generate.prompt import SYSTEM_PROMPT, build_user_prompt, rendered_device_ids
 from src.generate.schemas import LLMOutput, LLMOutputError, parse_llm_output
 from src.generate.verify import verify
 from src.index.embed import Encoder, get_encoder
@@ -94,6 +95,36 @@ logger = logging.getLogger(__name__)
 _VERSION_QUERY = Query(default=None, gt=0)
 _DATE_QUERY = Query(default=None, alias="date")
 
+#: Etapas tipadas de `records.LatencyTrace`: o trace do caminho de produção
+#: carrega exatamente estas seis chaves.  `embed` e `fuse` ficam `None` porque
+#: os dois correm dentro de `hybrid_search`, medido inteiro como `search`; medir
+#: a mesma busca duas vezes inventaria uma precisão que o código não tem.
+_LATENCY_KEYS = ("expand", "embed", "search", "fuse", "generate", "verify")
+
+
+def _iniciar(timings: dict[str, float] | None) -> float | None:
+    """Instante de início da etapa, ou None quando não há trace a preencher."""
+
+    return time.perf_counter() if timings is not None else None
+
+
+def _acumular(timings: dict[str, float] | None, etapa: str, inicio: float | None) -> None:
+    """Soma o trecho em milissegundos ao total da etapa; nunca estima.
+
+    `generate`/`verify` somam todas as tentativas do laço, como no trail de
+    agentes: o número é o tempo de parede medido, não uma média.
+    """
+
+    if timings is None or inicio is None:
+        return
+    timings[etapa] = timings.get(etapa, 0.0) + (time.perf_counter() - inicio) * 1000.0
+
+
+def _latency_trace(timings: Mapping[str, float]) -> dict[str, float | None]:
+    """As seis chaves tipadas; o que não foi medido fica `None`, nunca zero."""
+
+    return {etapa: timings.get(etapa) for etapa in _LATENCY_KEYS}
+
 
 @dataclass(frozen=True)
 class PipelineResult:
@@ -114,6 +145,10 @@ class Evidence:
     abstain_reason: str | None = None
     explicit: bool = False
     retrieved_ids: tuple[str, ...] = ()
+    #: Listas por fonte medidas na recuperação; None quando a coleta está desligada.
+    pools: Mapping[str, tuple[str, ...]] | None = None
+    #: Tempo medido por etapa da recuperação (ms); vazio quando nada rodou.
+    timings: Mapping[str, float] | None = None
 
 
 class ChatPipeline(Protocol):
@@ -425,27 +460,85 @@ class LegalRAGPipeline:
         return self._data_atualizacao_base
 
     def answer(self, message: str, facts: QueryFacts | None = None) -> PipelineResult:
-        if classify_risk(message).immediate:
-            return self._result(emergency_answer(), emergencia=True)
+        result, _ = self._answer_with_pools(message, facts, coletar_pools=False)
+        return result
 
-        evidence = self.retrieve(message, facts)
+    def answer_traced(self, message: str, facts: QueryFacts | None = None) -> TracedResult:
+        """Same as ``answer``, plus the per-source pool and the per-stage latency.
+
+        Collection is opt-in per call and this is the only entry point that turns
+        it on, so a plain ``answer`` does not build a trace nor collect pools.
+        The trace is a mapping (the evaluation contract) and carries
+        ``retrieval.pool``/``latency_ms`` only when they were actually measured;
+        otherwise the field is absent and the adapter keeps naming it as
+        unavailable, instead of turning "not measured" into "measured" by
+        omission.  ``latency_ms`` has exactly the typed keys of
+        ``records.LatencyTrace``; an all-``None`` container is never emitted,
+        because a null container reads as "measured".
+        """
+
+        timings: dict[str, float] = {}
+        result, pools = self._answer_with_pools(message, facts, coletar_pools=True, timings=timings)
+        trace: dict[str, Any] = {}
+        if pools is not None:
+            trace["retrieval"] = {"pool": {fonte: list(ids) for fonte, ids in pools.items()}}
+        latency = _latency_trace(timings)
+        if any(valor is not None for valor in latency.values()):
+            trace["latency_ms"] = latency
+        return TracedResult(result, cast(Any, trace))
+
+    def _answer_with_pools(
+        self,
+        message: str,
+        facts: QueryFacts | None,
+        *,
+        coletar_pools: bool,
+        timings: dict[str, float] | None = None,
+    ) -> tuple[PipelineResult, Mapping[str, tuple[str, ...]] | None]:
+        """One retrieval pass shared by ``answer`` and ``answer_traced``.
+
+        ``timings`` is the mutable accumulator of ``answer_traced``: the retrieval
+        stages are merged in and generation/verification add theirs.  ``None``
+        means no trace was asked for, so nothing is timed here.
+        """
+
+        if classify_risk(message).immediate:
+            return self._result(emergency_answer(), emergencia=True), None
+
+        evidence = self.retrieve(message, facts, coletar_pools=coletar_pools)
+        if timings is not None:
+            timings.update(evidence.timings or {})
         if evidence.abstain_reason is not None:
-            return self._abstain(evidence.abstain_reason, retrieved_ids=evidence.retrieved_ids)
-        return self._generate(
-            message,
-            evidence.facts or default_facts(),
-            evidence.subquestions,
-            list(evidence.devices),
+            return (
+                self._abstain(evidence.abstain_reason, retrieved_ids=evidence.retrieved_ids),
+                evidence.pools,
+            )
+        return (
+            self._generate(
+                message,
+                evidence.facts or default_facts(),
+                evidence.subquestions,
+                list(evidence.devices),
+                timings=timings,
+            ),
+            evidence.pools,
         )
 
-    def retrieve(self, message: str, facts: QueryFacts | None = None) -> Evidence:
+    def retrieve(
+        self,
+        message: str,
+        facts: QueryFacts | None = None,
+        *,
+        coletar_pools: bool = False,
+    ) -> Evidence:
         """Find the legal devices that ground an answer (no generation).
 
         Shared by ``answer`` and by the retrieval agent, so both follow exactly the
-        same steps (the service ``recuperar`` owns them).
+        same steps (the service ``recuperar`` owns them).  ``coletar_pools`` only
+        asks for the per-source lists as evidence; nothing retrieved changes.
         """
 
-        recuperacao = recuperar(message, facts, self.deps_recuperacao())
+        recuperacao = recuperar(message, facts, self.deps_recuperacao(coletar_pools=coletar_pools))
         return Evidence(
             devices=tuple(recuperacao.devices),
             facts=recuperacao.facts,
@@ -453,6 +546,8 @@ class LegalRAGPipeline:
             abstain_reason=recuperacao.abstencao,
             explicit=recuperacao.explicita,
             retrieved_ids=tuple(recuperacao.retrieved_ids),
+            pools=recuperacao.pools,
+            timings=recuperacao.timings,
         )
 
     def expand_devices(self, devices: Sequence[RetrievedDevice]) -> list[RetrievedDevice]:
@@ -460,7 +555,7 @@ class LegalRAGPipeline:
 
         return expandir_dispositivos(devices, self.deps_recuperacao())
 
-    def deps_recuperacao(self) -> DepsRecuperacao:
+    def deps_recuperacao(self, *, coletar_pools: bool = False) -> DepsRecuperacao:
         """Dependências do serviço de recuperação, montadas a partir do estado do pipeline."""
 
         return DepsRecuperacao(
@@ -474,6 +569,7 @@ class LegalRAGPipeline:
             catalog=self.catalog,
             rewrite=self._rewrite_query,
             rerank_encoder=as_rerank_encoder(self.encoder),
+            coletar_pools=coletar_pools,
         )
 
     @property
@@ -488,7 +584,15 @@ class LegalRAGPipeline:
         fatos: QueryFacts,
         subperguntas: Sequence[str],
         retrieved: Sequence[RetrievedDevice],
+        *,
+        timings: dict[str, float] | None = None,
     ) -> PipelineResult:
+        """Generate and verify, timing ``generate``/``verify`` when a trace is asked.
+
+        ``timings=None`` (plain ``answer``) touches no clock at all; with a dict,
+        each attempt adds its own wall time (sum, like the agents' trail).
+        """
+
         if not retrieved:
             return self._abstain("contexto_incompleto")
 
@@ -501,13 +605,26 @@ class LegalRAGPipeline:
             max_devices=self.settings.max_devices,
             max_context_tokens=self.settings.max_context_tokens,
         )
+        # Same inputs as the prompt above: the framing spends header tokens and
+        # trims devices, so the verifier may only charge what this prompt shows.
+        context_ids = rendered_device_ids(
+            retrieved,
+            pergunta=message,
+            fatos=fatos,
+            subperguntas=list(subperguntas),
+            max_devices=self.settings.max_devices,
+            max_context_tokens=self.settings.max_context_tokens,
+        )
 
         for attempt in (1, 2):
+            inicio = _iniciar(timings)
             try:
                 raw = self._complete(prompt, retrieved)
             except Exception as exc:
                 logger.warning("llm_unavailable error=%s", type(exc).__name__)
                 return self._safe_answer(retrieved, "llm_indisponivel")
+            finally:
+                _acumular(timings, "generate", inicio)
 
             try:
                 output = parse_llm_output(
@@ -544,6 +661,7 @@ class LegalRAGPipeline:
                 logger.warning("citation_render_failed error=%s", type(exc).__name__)
                 return self._abstain("erro_recuperacao", retrieved_ids=retrieved_ids)
 
+            inicio = _iniciar(timings)
             try:
                 verification = verify(
                     answer,
@@ -552,10 +670,13 @@ class LegalRAGPipeline:
                     judge=self.judge,
                     attempt=attempt,
                     max_attempts=2,
+                    context_ids=context_ids,
                 )
             except Exception as exc:
                 logger.warning("verification_failed error=%s", type(exc).__name__)
                 return self._abstain("erro_recuperacao", retrieved_ids=retrieved_ids)
+            finally:
+                _acumular(timings, "verify", inicio)
             if verification.action == "accept":
                 return self._result(
                     answer,
@@ -701,7 +822,12 @@ class LazyChatPipeline:
         return pipeline.answer(message, facts)
 
     def answer_traced(self, message: str, facts: QueryFacts | None = None) -> TracedResult:
-        """Same as ``answer`` but also returns the multi-agent trail when available."""
+        """Same as ``answer`` but also returns the execution evidence when available.
+
+        The trace is the multi-agent trail for ``MultiAgentPipeline`` and the
+        retrieval-pool mapping for the single-agent ``LegalRAGPipeline``; a
+        legacy pipeline exposing neither keeps an empty trail.
+        """
 
         if classify_risk(message).immediate:
             trace = Trace()
@@ -868,6 +994,13 @@ def build_eval_pipeline() -> Callable[[Mapping[str, Any]], Any]:
     return make_eval_pipeline(pipeline)
 
 
+def _trail_of(trace: Any) -> list[dict[str, Any]]:
+    """Agent trail for the HTTP response; a pool-only trace has no steps to show."""
+
+    to_list = getattr(trace, "to_list", None)
+    return to_list() if callable(to_list) else []
+
+
 def _emergency_trace(message: str) -> list[dict[str, Any]]:
     """Trail for an emergency answered at the API edge (no agent besides Safety runs)."""
 
@@ -1010,7 +1143,7 @@ def create_app(
             if payload.trace and callable(traced):
                 outcome = traced(payload.message, payload.query_facts())
                 result = outcome.result
-                trail = outcome.trace.to_list()
+                trail = _trail_of(outcome.trace)
             else:
                 result = http_request.app.state.pipeline.answer(
                     payload.message,
