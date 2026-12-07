@@ -32,7 +32,8 @@ def test_sem_mapa_de_terceiros():
     codigo = re.sub(r"/\*.*?\*/", "", JS, flags=re.S)
     for proibido in ("leaflet", "tile.openstreetmap", "mapbox", "maps.googleapis", "<iframe"):
         assert proibido not in codigo.lower()
-    assert "<script" not in HTML.lower().replace('<script type="module" src="scripts/app.js">', "")
+    entrada = '<script type="module" src="scripts/fachada.js">'
+    assert "<script" not in HTML.lower().replace(entrada, "")
 
 
 def test_localizacao_nao_e_persistida():

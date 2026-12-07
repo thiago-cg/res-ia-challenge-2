@@ -16,7 +16,7 @@
  * antigo sobra na tela. Nada daqui guarda dados nem fala com a rede.
  */
 
-import { SAIDA_RAPIDA_URL } from "./delegacias.js";
+import { voltarParaCalculadora } from "./saida.js";
 
 export const EVENTO_ABRIR = "zelia:panico:abrir";
 export const EVENTO_FECHAR = "zelia:panico:fechar";
@@ -37,7 +37,7 @@ export function criarPainelPanico({
   fecharDialogo,
   anunciar = () => {},
   emitir = () => {},
-  irPara = (url) => window.location.replace(url),
+  sairRapido = () => voltarParaCalculadora(),
 }) {
   let aberto = false;
   let tocando = false;
@@ -100,7 +100,7 @@ export function criarPainelPanico({
   sair.addEventListener("click", () => {
     encerrar();
     fecharDialogo(dialogo);
-    irPara(SAIDA_RAPIDA_URL);
+    sairRapido();
   });
 
   return {

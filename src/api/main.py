@@ -165,6 +165,9 @@ class SourceRepo(Protocol):
     def get_device_version_on(self, device_id: str, on_date: date) -> Any | None: ...
 
 
+QDRANT_NAO_USADO = "nao_usado"
+
+
 def health_status(
     *,
     database: str,
@@ -175,8 +178,10 @@ def health_status(
 ) -> dict[str, Any]:
     """Never report ``ok`` when a dependency is unreachable."""
 
+    # "nao_usado": a configuração não depende do Qdrant (fallback com pgvector).
+    qdrant_ok = qdrant in ("ok", QDRANT_NAO_USADO)
     return {
-        "status": "ok" if database == "ok" and qdrant == "ok" else "degraded",
+        "status": "ok" if database == "ok" and qdrant_ok else "degraded",
         "database": database,
         "qdrant": qdrant,
         "index_version": index_version,
@@ -384,6 +389,9 @@ class SettingsHealthProbe:
         )
 
     def _check_qdrant(self) -> str:
+        if self.settings.retrieval_path == "fallback" and self.settings.dense_backend == "pgvector":
+            # Sem Qdrant nesta configuração (ex.: deploy no Render): não é dependência.
+            return QDRANT_NAO_USADO
         try:
             import httpx
 

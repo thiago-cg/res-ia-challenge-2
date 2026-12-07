@@ -2932,3 +2932,26 @@ body.contexto-aberto {
   letter-spacing: 0.2em;
   margin-block-end: 0.75rem;
 }
+
+/* --- Sair rápido (volta para a calculadora da fachada) --------------------- */
+.botao--sair {
+  flex: none;
+  gap: 6px;
+  padding-inline: 12px;
+  border: var(--borda-fina);
+  border-radius: var(--raio-pill);
+  background: var(--cor-superficie);
+  color: var(--cor-texto);
+  font-weight: var(--peso-semi);
+}
+
+.botao--sair:hover {
+  border-color: var(--cor-borda-forte);
+}
+
+/* Celular estreito: com o botão Sair no topo, fica só o símbolo da marca. */
+@media (max-width: 459px) {
+  .marca__wordmark {
+    display: none;
+  }
+}

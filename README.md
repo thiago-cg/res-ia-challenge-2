@@ -541,6 +541,7 @@ Próximos passos, na ordem:
 - [Geração, citações e segurança](docs/06-geracao-citacoes-e-seguranca.md)
 - [Avaliação](docs/08-avaliacao.md)
 - [Plano de implementação](docs/10-plano-implementacao.md)
+- [Deploy no Render](docs/15-deploy-render.md)
 
 
 ## Postgres FTS + Qdrant (production path)

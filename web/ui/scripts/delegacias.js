@@ -16,6 +16,7 @@
  */
 
 import { escapar } from "./markdown.js";
+import { voltarParaCalculadora } from "./saida.js";
 
 const ROTULOS_TIPO = {
   deam: "Delegacia da Mulher (DEAM)",
@@ -34,7 +35,6 @@ const PONTOS_CARDEAIS = [
 ];
 
 const LIMITE_RESULTADOS = 5;
-export const SAIDA_RAPIDA_URL = "https://www.google.com.br/";
 
 /* --- funções puras (testáveis sem DOM) ------------------------------------ */
 
@@ -576,7 +576,7 @@ export function criarPainelDelegacias(contexto) {
     campoCidade.value = "";
     selectUf.value = "";
     contexto.fecharDialogo(dialogo);
-    window.location.replace(SAIDA_RAPIDA_URL);
+    voltarParaCalculadora();
   });
 
   // Fechar o painel apaga localização e resultado da memória.

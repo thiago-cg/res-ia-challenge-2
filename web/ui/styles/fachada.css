@@ -1,0 +1,197 @@
+/* ==========================================================================
+   Fachada: calculadora comum.
+   De propósito, sem nenhum token, fonte ou cor da Zelia: tem de parecer a calculadora
+   que já vem no celular ou no computador. Segue o tema claro/escuro do aparelho.
+   ========================================================================== */
+
+/* Trancada: só a calculadora existe na tela (e para o leitor de tela). */
+body.fachada-ativa > :not(#fachada):not(svg.sprite) {
+  display: none !important;
+}
+body:not(.fachada-ativa) > #fachada {
+  display: none !important;
+}
+
+.calc {
+  --calc-fundo: #000;
+  --calc-texto: #fff;
+  --calc-texto-suave: #a5a5a5;
+  --calc-tecla: #333;
+  --calc-tecla-ativa: #737373;
+  --calc-funcao: #a5a5a5;
+  --calc-funcao-texto: #000;
+  --calc-funcao-ativa: #d9d9d9;
+  --calc-operador: #ff9f0a;
+  --calc-operador-ativa: #fcc78d;
+  --calc-cartao: #1c1c1e;
+
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  justify-content: center;
+  background: var(--calc-fundo);
+  color: var(--calc-texto);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+@media (prefers-color-scheme: light) {
+  .calc {
+    --calc-fundo: #f2f2f7;
+    --calc-texto: #000;
+    --calc-texto-suave: #6e6e73;
+    --calc-tecla: #fff;
+    --calc-tecla-ativa: #d1d1d6;
+    --calc-funcao: #d4d4d2;
+    --calc-funcao-texto: #000;
+    --calc-funcao-ativa: #bcbcbc;
+    --calc-cartao: #fff;
+  }
+}
+
+.calc__corpo {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  max-width: 420px;
+  height: 100%;
+  max-height: 860px;
+  margin-block: auto;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.calc__visor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 0;
+  padding: 0 8px 16px;
+  text-align: right;
+  overflow: hidden;
+}
+
+.calc__dica {
+  align-self: stretch;
+  margin: 0 0 auto;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--calc-cartao);
+  color: var(--calc-texto);
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.calc__expressao {
+  min-height: 1.4em;
+  max-width: 100%;
+  color: var(--calc-texto-suave);
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+
+.calc__resultado {
+  display: block;
+  max-width: 100%;
+  font-size: 76px;
+  font-weight: 300;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.calc__resultado[data-tamanho="m"] { font-size: 54px; }
+.calc__resultado[data-tamanho="p"] { font-size: 38px; }
+
+.calc__teclas {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  /* Redondas quando cabe; em tela baixa achatam para sobrar espaço ao visor. */
+  grid-auto-rows: max(48px, min(calc((min(100vw, 420px) - 68px) / 4), calc((100dvh - 290px) / 5)));
+  gap: 12px;
+}
+
+.calc__tecla {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--calc-tecla);
+  color: var(--calc-texto);
+  font: inherit;
+  font-size: 32px;
+  cursor: pointer;
+  transition: background-color 0.25s;
+}
+.calc__tecla:active { background: var(--calc-tecla-ativa); transition: none; }
+.calc__tecla:focus-visible { outline: 3px solid var(--calc-operador); outline-offset: 2px; }
+
+.calc__tecla--funcao { background: var(--calc-funcao); color: var(--calc-funcao-texto); font-size: 28px; }
+.calc__tecla--funcao:active { background: var(--calc-funcao-ativa); }
+.calc__tecla--operador,
+.calc__tecla--igual { background: var(--calc-operador); color: #fff; font-size: 38px; }
+.calc__tecla--operador:active,
+.calc__tecla--igual:active { background: var(--calc-operador-ativa); }
+
+.calc__tecla svg {
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (max-height: 640px) {
+  .calc__resultado { font-size: 56px; }
+}
+
+/* --- Aviso do primeiro acesso / redefinição ------------------------------------------------ */
+
+.calc-aviso {
+  width: min(92vw, 380px);
+  padding: 24px 22px 20px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--calc-cartao);
+  color: var(--calc-texto);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.45;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.45);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.calc-aviso::backdrop { background: rgb(0 0 0 / 0.6); }
+.calc-aviso p { margin: 0 0 12px; }
+.calc-aviso__titulo { margin: 0 0 10px; font-size: 20px; font-weight: 600; }
+.calc-aviso__passos { margin: 0 0 12px; padding-left: 1.3em; }
+.calc-aviso__passos li { margin-bottom: 6px; }
+.calc-aviso__nota { color: var(--calc-texto-suave); font-size: 14px; }
+.calc-aviso__acoes { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+.calc-aviso__botao {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--calc-tecla);
+  color: var(--calc-texto);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.calc-aviso__botao--principal { flex: 1; background: var(--calc-operador); color: #fff; }
+.calc-aviso__botao:focus-visible { outline: 3px solid var(--calc-operador); outline-offset: 2px; }
