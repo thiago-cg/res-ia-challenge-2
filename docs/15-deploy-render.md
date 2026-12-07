@@ -34,6 +34,12 @@ A Vercel continua útil para testar só a interface (modo demonstração).
    O script aplica as migrações, baixa e carrega as leis (`src.ingest.run --all`), gera os embeddings
    (`src.index.run --path fallback`) e carrega as delegacias. Pode rodar de novo: cada etapa pula o
    que já existe.
+   **Rede bloqueia a porta 5432?** (comum em rede de universidade: `nc -vz -G 5 <host> 5432` dá
+   *timed out*). Então deixe o Render carregar por dentro: em *Environment* do serviço, adicione
+   `CARREGAR_BANCO=1` e salve. O serviço reinicia, roda o mesmo script em segundo plano
+   (`scripts/iniciar_render.sh`) e se mantém acordado até terminar. Acompanhe em *Logs* pelo prefixo
+   `[carga]`; quando aparecer `[carga] Banco pronto.`, remova a variável. Não mude o *Environment*
+   durante a carga: salvar reinicia o serviço e interrompe a carga (rodar de novo é seguro).
 4. **Conferir.** `/health` deve mostrar `"status": "ok"` e `"qdrant": "nao_usado"`. Depois, abra
    `/app/`, crie o código da calculadora e faça uma pergunta jurídica.
 
