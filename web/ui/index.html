@@ -3,16 +3,88 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Zelia · Organização e informação</title>
-  <meta name="description" content="Orientação jurídica informativa, em linguagem simples, com a fonte na mão.">
-  <meta name="theme-color" content="#F5F0E7">
+  <!-- Disfarce: a aba, o ícone e o app instalado aparecem como "Calculadora". -->
+  <title>Calculadora</title>
+  <meta name="description" content="Calculadora">
+  <meta name="theme-color" content="#000000" id="cor-tema">
   <meta name="zelia-api" content="">
-  <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Calculadora">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/fachada/icone-calculadora.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/fachada/icone-calculadora-180.png">
   <link rel="stylesheet" href="styles/fonts.css">
   <link rel="stylesheet" href="styles/tokens.css">
   <link rel="stylesheet" href="styles/app.css">
+  <link rel="stylesheet" href="styles/fachada.css">
 </head>
-<body>
+<body class="fachada-ativa">
+  <!-- Fachada: calculadora comum. A Zelia (resto da página) só aparece com o código secreto. -->
+  <section class="calc" id="fachada" aria-label="Calculadora">
+    <div class="calc__corpo">
+      <div class="calc__visor">
+        <p class="calc__dica" id="calc-dica" hidden></p>
+        <div class="calc__expressao" id="calc-expressao"></div>
+        <output class="calc__resultado" id="calc-resultado" aria-live="polite">0</output>
+      </div>
+      <div class="calc__teclas" id="calc-teclas" role="group" aria-label="Teclado">
+        <button type="button" class="calc__tecla calc__tecla--funcao" data-tecla="C" aria-label="Limpar">C</button>
+        <button type="button" class="calc__tecla calc__tecla--funcao" data-tecla="⌫" aria-label="Apagar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z"/><path d="m18 9-6 6"/><path d="m12 9 6 6"/></svg>
+        </button>
+        <button type="button" class="calc__tecla calc__tecla--funcao" data-tecla="%" aria-label="Porcentagem">%</button>
+        <button type="button" class="calc__tecla calc__tecla--operador" data-tecla="÷" aria-label="Dividir">÷</button>
+        <button type="button" class="calc__tecla" data-tecla="7">7</button>
+        <button type="button" class="calc__tecla" data-tecla="8">8</button>
+        <button type="button" class="calc__tecla" data-tecla="9">9</button>
+        <button type="button" class="calc__tecla calc__tecla--operador" data-tecla="×" aria-label="Multiplicar">×</button>
+        <button type="button" class="calc__tecla" data-tecla="4">4</button>
+        <button type="button" class="calc__tecla" data-tecla="5">5</button>
+        <button type="button" class="calc__tecla" data-tecla="6">6</button>
+        <button type="button" class="calc__tecla calc__tecla--operador" data-tecla="−" aria-label="Subtrair">−</button>
+        <button type="button" class="calc__tecla" data-tecla="1">1</button>
+        <button type="button" class="calc__tecla" data-tecla="2">2</button>
+        <button type="button" class="calc__tecla" data-tecla="3">3</button>
+        <button type="button" class="calc__tecla calc__tecla--operador" data-tecla="+" aria-label="Somar">+</button>
+        <button type="button" class="calc__tecla" data-tecla="±" aria-label="Trocar sinal">±</button>
+        <button type="button" class="calc__tecla" data-tecla="0">0</button>
+        <button type="button" class="calc__tecla" data-tecla="," aria-label="Vírgula">,</button>
+        <button type="button" class="calc__tecla calc__tecla--igual" data-tecla="=" aria-label="Igual">=</button>
+      </div>
+    </div>
+
+    <dialog class="calc-aviso" id="calc-aviso" aria-labelledby="calc-aviso-titulo">
+      <div id="calc-aviso-boas-vindas" hidden>
+        <h2 class="calc-aviso__titulo" id="calc-aviso-titulo">Primeiro acesso</h2>
+        <p>Este app aparece como uma calculadora comum. Só quem souber o código entra.</p>
+        <ol class="calc-aviso__passos">
+          <li>Crie um código de 4 a 8 números.</li>
+          <li>Para entrar: digite o código e toque em <strong>=</strong>.</li>
+          <li>Esqueceu? Segure <strong>⌫</strong> por 3 segundos para criar outro.</li>
+        </ol>
+        <p class="calc-aviso__nota">Para sair rápido, use o botão de saída: o app volta para a calculadora.</p>
+        <div class="calc-aviso__acoes">
+          <button type="button" class="calc-aviso__botao calc-aviso__botao--principal" data-aviso="criar">Criar meu código</button>
+        </div>
+      </div>
+      <div id="calc-aviso-redefinir" hidden>
+        <h2 class="calc-aviso__titulo">Criar um novo código?</h2>
+        <p>O código atual e o histórico de conversa deste aparelho serão apagados.</p>
+        <p class="calc-aviso__nota">A Pasta segura continua guardada e só abre com o PIN dela.</p>
+        <div class="calc-aviso__acoes">
+          <button type="button" class="calc-aviso__botao" data-aviso="cancelar">Cancelar</button>
+          <button type="button" class="calc-aviso__botao calc-aviso__botao--principal" data-aviso="redefinir">Criar novo código</button>
+        </div>
+      </div>
+      <div id="calc-aviso-sem-https" hidden>
+        <h2 class="calc-aviso__titulo">Endereço sem proteção</h2>
+        <p>Abra este app por um endereço <strong>https://</strong>. Sem isso, o navegador não protege o código.</p>
+      </div>
+    </dialog>
+  </section>
+
   <a class="pular" href="#conversa">Ir para a conversa</a>
 
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -119,6 +191,10 @@
         <span class="selo__ponto" aria-hidden="true"></span>
         <span id="selo-texto">Verificando base…</span>
       </span>
+      <button class="botao botao--sair" type="button" id="sair-rapido" aria-label="Sair rápido: volta para a calculadora" title="Sair rápido">
+        <svg class="i" aria-hidden="true"><use href="#i-olho-oculto"/></svg>
+        <span>Sair</span>
+      </button>
       <button class="botao botao--panico" type="button" id="abrir-panico" aria-haspopup="dialog" aria-label="Botão de pânico">
         <svg class="i" aria-hidden="true"><use href="#i-alerta"/></svg>
         <span>SOS</span>
@@ -439,6 +515,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="scripts/app.js"></script>
+  <script type="module" src="scripts/fachada.js"></script>
 </body>
 </html>

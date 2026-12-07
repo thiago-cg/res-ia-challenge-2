@@ -71,7 +71,7 @@ web/ui/
   usuária permanece no histórico.
 - **Privacidade:** histórico **desligado** por padrão. Quando ligado, fica em
   `localStorage` deste aparelho; "Apagar conversa" exige confirmação em dois toques.
-- **Título da aba:** fixo em "Zelia · Organização e informação". Nunca mostra o
+- **Título da aba:** fixo em "Calculadora" (veja a fachada abaixo). Nunca mostra o
   assunto da conversa.
 - **Acessibilidade:** `role="log"` com `aria-live="polite"`, foco visível, alvos
   ≥ 44 px, contraste AA/AAA, `prefers-reduced-motion` respeitado.
@@ -180,3 +180,31 @@ relatório (HTML para imprimir/salvar em PDF).
 
 Limites: não recupera PIN esquecido; PIN curto é mais fraco que frase longa contra quem copiar o
 banco do aparelho; o relatório é registro pessoal, não prova autenticada.
+
+## Fachada de calculadora (disfarce)
+
+A página abre como uma calculadora comum (tema claro/escuro do aparelho, sem nada da marca
+Zelia). Aba, ícone e app instalado (PWA, `manifest.webmanifest`) se chamam "Calculadora".
+
+- **Primeiro acesso:** um aviso explica o disfarce; a pessoa cria um código de 4 a 8 números na
+  própria calculadora (digita, toca em `=`, repete para confirmar) e a Zelia abre.
+- **Entrar:** digitar o código e tocar em `=`. Qualquer conta (com operador, vírgula, ±, %) é só
+  uma conta; código errado só mostra o número, sem pista.
+- **Esqueceu o código:** segurar `⌫` por 3 segundos abre "Criar um novo código?". Confirmar apaga
+  o código e o histórico de conversa deste aparelho. A Pasta segura **não** é apagada e continua
+  trancada pelo PIN dela, então quem redefinir o código não lê o que está guardado lá.
+- **Saída rápida:** o botão **Sair** do topo, o "Sair rápido" do SOS e o das Delegacias voltam para
+  a calculadora (`location.replace` no mesmo endereço: a conversa em memória some e o "voltar"
+  do navegador não traz a Zelia).
+- **Trancar sozinho:** com a Zelia aberta, ficar mais de 5 minutos fora da aba volta para a
+  calculadora.
+- **Carregamento:** `index.html` carrega só `scripts/fachada.js`; o `app.js` da Zelia é importado
+  depois do desbloqueio.
+
+Módulos: `calculadora.js` (motor sem DOM), `codigo-secreto.js` (PBKDF2-SHA-256 com sal; o código
+nunca fica em claro), `saida.js` e `fachada.js` (tela). Testes: `tests/js/fachada.test.mjs` e
+`tests/unit/test_ui_fachada.py`.
+
+Limites: o código protege a **tela**, não os dados (o HTML da Zelia está na página, escondido); a
+proteção dos dados é o PIN da Pasta segura. WebCrypto exige HTTPS (ou `localhost`): por
+`http://IP-da-rede` a calculadora avisa e não cria código.
