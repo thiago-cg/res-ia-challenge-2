@@ -56,6 +56,20 @@ class Settings(BaseSettings):
     #: weak ranker and equal weights let it outvote the dense leg.
     hybrid_lexical_weight: float = Field(default=0.2, ge=0.0)
 
+    #: Profundidade de busca: limite por fonte (densa e lexical), por
+    #: subpergunta, no caminho híbrido `retrieval_path="fallback"`.
+    #: 200 é o braço medido, não um chute: no sweep ao vivo (índice real, 55
+    #: perguntas respondíveis do split `test`, teto por artigo 3) depth 200
+    #: deu recall@10 0,6818 contra 0,6273 de depth 50 (+5,45 pp; IC95
+    #: [+0,91; +10,91]; 5 ganhos, 0 perdas; McNemar p=0,0625). Evidência em
+    #: `.diag/etapa5/e51/brief.md` e `docs/reviews/etapa4-sistema-vivo.md`
+    #: §4; a decisão canônica fica em docs/reviews/estrategia-recomendada.md.
+    #: Revalidado no pipeline de produção (max_candidates=150, 110 respondíveis):
+    #: 0,6470 contra 0,6212 em 50 (+2,58 pp; IC95 [+0,76; +4,85]; McNemar p=0,031).
+    #: Revalidar: `python scripts/sweep_depth.py --depths 50,200`.
+    #: O caminho `target` não usa este campo: continua em TARGET_BM25_LIMIT.
+    search_depth: int = Field(default=200, gt=0)
+
     #: Reranking of the candidate pool.  "llm" asks the configured LLM to
     #: order the top rerank_pool candidates by legal relevance; "none" keeps
     #: the fusion order.
@@ -158,8 +172,17 @@ class Settings(BaseSettings):
     openrouter_batch_size: int = Field(default=32, gt=0)
     openrouter_timeout: float = Field(default=60.0, gt=0)
     openrouter_max_retries: int = Field(default=2, ge=0)
+    #: Sent as provider.data_collection on every chat and embedding request.
+    #: Deny is the default because the chat text is the victim's own question.
     openrouter_data_collection: Literal["deny", "allow"] = "deny"
-    openrouter_zdr: bool = True
+
+    #: Default True is deliberate: the question either leaves with zero retention
+    #: declared or the call fails loudly (a provider without a ZDR endpoint answers
+    #: 404, which OpenRouter free endpoints do).  Failing open would leak the
+    #: question with no control and no warning, which is what D6 forbids.
+    #: False is the explicit opt-out for free/throwaway endpoints; None means
+    #: "do not send the key at all" and is only reachable programmatically.
+    openrouter_zdr: bool | None = True
     openrouter_site_url: str = ""
     openrouter_app_name: str = ""
     openrouter_query_instruction: str = ""

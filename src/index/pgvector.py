@@ -20,6 +20,13 @@ from src.textnorm import build_fts_terms
 
 DenseSource = Literal["dense", "bm25"]
 
+#: Floor of `hnsw.ef_search`.  pgvector's default is 40, so asking for more rows than
+#: that returns *fewer* rows than the LIMIT: measured on this corpus,
+#: `dense_search(limit=200)` returned 37.6 rows on average until the setting was raised.
+MIN_EF_SEARCH = 40
+#: Ceiling of the same GUC (PostgreSQL hard limit); asking beyond it is an error.
+MAX_EF_SEARCH = 1000
+
 
 class SearchHit(BaseModel):
     device_id: str
@@ -69,6 +76,7 @@ def dense_search(
     _validate_limit(limit)
     clause, filter_params = _vigencia_clause(data_fato)
     vector = _vector_literal(query_vector)
+    ef_search = max(MIN_EF_SEARCH, min(limit, MAX_EF_SEARCH))
     sql = f"""
         SELECT dv.device_id,
                dv.norm_version_id,
@@ -81,6 +89,11 @@ def dense_search(
     """
     params = [vector, *filter_params, vector, limit]
     with conn.cursor() as cur:
+        # The HNSW scan stops at ef_search, not at LIMIT: without this, the depth
+        # requested by the caller is silently truncated by the index.  `false` (session
+        # scope, not transaction scope) is deliberate: it also works on an autocommit
+        # connection, and a reused connection keeps the higher recall for its searches.
+        cur.execute("SELECT set_config('hnsw.ef_search', %s, false)", (str(ef_search),))
         cur.execute(sql, params)
         rows = cur.fetchall()
     return [_search_hit(row, "dense") for row in rows]

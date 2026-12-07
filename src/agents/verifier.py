@@ -39,7 +39,16 @@ class VerifierAgent:
         *,
         attempt: int,
         trace_id: str = "",
+        context_ids: Sequence[str] | None = None,
     ) -> AgentMessage:
+        """Check one draft against the context the prompt actually rendered.
+
+        context_ids must be the ids of the <documento> tags of the prompt the
+        answer was written from (the orchestrator computes them with the same
+        framing it passed to the answer agent).  When omitted, verify() falls
+        back to a framing-blind estimate and may charge a trimmed device.
+        """
+
         pipeline = self._pipeline
         try:
             result = verify(
@@ -49,6 +58,7 @@ class VerifierAgent:
                 judge=pipeline.judge,
                 attempt=attempt,
                 max_attempts=2,
+                context_ids=context_ids,
             )
         except Exception as exc:
             logger.warning("verification_failed error=%s", type(exc).__name__)

@@ -37,6 +37,18 @@ from src.index.qdrant import QdrantDenseSearcher  # noqa: E402
 CURRENT = "devices_qdrant_dense_current"
 D2Q = "devices_qdrant_dense_d2q"
 
+# Registro por pergunta (DEP-3): desligado por padrão aqui; --jsonl liga e grava
+# em <jsonl-dir>/<run_id>.jsonl.  O run_id é o nome do arquivo, então a evidência
+# de um cenário casa com o relatório agregado do mesmo run.
+DEFAULT_RUNS_DIR = ROOT / "data" / "eval" / "runs"
+
+
+def _run_id(tag: str) -> str:
+    """Identificador único por execução e estável para cruzar com o agregado."""
+
+    return f"benchmark_e2e-{tag}-{datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')}"
+
+
 SCENARIOS: dict[str, dict[str, Any]] = {
     "hybrid": {"collection": CURRENT, "cap": 3, "mode": "hybrid"},
     "dense_only": {"collection": CURRENT, "cap": 3, "mode": "dense"},
@@ -124,6 +136,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--qdrant-url", required=True)
     parser.add_argument("--scenarios", default="hybrid,dense_only,d2q")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--jsonl-dir",
+        type=Path,
+        default=DEFAULT_RUNS_DIR,
+        help="diretório do registro por pergunta (desligado; ligue com --jsonl)",
+    )
+    parser.add_argument(
+        "--jsonl",
+        action="store_true",
+        help="grava 1 registro por pergunta em <jsonl-dir>/<run_id>.jsonl",
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings().model_copy(
@@ -170,10 +193,14 @@ def main(argv: list[str] | None = None) -> int:
             + ") ===",
             flush=True,
         )
+        run_id = _run_id(name) if args.jsonl else None
+        jsonl_path = None if run_id is None else args.jsonl_dir / f"{run_id}.jsonl"
         report = run_eval(
             questions,
             pipeline=_with_progress(eval_pipeline, len(questions), time.perf_counter()),
             out_path=None,
+            run_id=run_id,
+            jsonl_path=jsonl_path,
         )
         results[name] = summarize(name, report)
         print(
@@ -186,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
             f" p50={report.latency_p50_ms:.0f}ms pass={report.passed}",
             flush=True,
         )
+        if jsonl_path is not None:
+            print(f"  registros: {jsonl_path} ({report.n_questions} linhas)", flush=True)
 
     payload = {
         "generated_at": datetime.now(UTC).isoformat(),

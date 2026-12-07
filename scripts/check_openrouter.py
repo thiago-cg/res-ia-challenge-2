@@ -28,6 +28,9 @@ def main() -> int:
 
     failures = 0
 
+    # The health check has to exercise the same payload the app sends, policy
+    # flags and provider pin included: a chat=ok here must not coexist with a
+    # 404 on the first real question.
     llm = OpenRouterLLM(
         base_url=settings.openrouter_base_url,
         api_key=api_key,
@@ -35,6 +38,9 @@ def main() -> int:
         max_retries=settings.openrouter_max_retries,
         site_url=settings.openrouter_site_url,
         app_name=settings.openrouter_app_name,
+        provider_only=settings.openrouter_provider_only,
+        data_collection=settings.openrouter_data_collection,
+        zdr=settings.openrouter_zdr,
     )
     try:
         started = time.perf_counter()

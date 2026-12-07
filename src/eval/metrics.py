@@ -9,6 +9,19 @@ reused by any pipeline.  Empty inputs follow the documented conventions:
 - ``emergency_routing`` returns ``1.0`` when no emergency case is expected
   (vacuously all expected cases were routed);
 - ``abstention_accuracy`` returns ``1.0`` when both lists are empty.
+
+Citation metrics (E2.3) measure three different properties and are never
+interchangeable:
+
+- ``citation_groundedness`` measures structural grounding (cited ⊆ retrieved
+  context).  It is ``1.0`` by construction on the real path, so a value below
+  ``1.0`` means something structural broke — it is an invariant detector, not
+  a quality score;
+- ``groundedness`` measures supported claims; it is a different metric with a
+  similar name and must always be printed with its qualifier;
+- ``citation_precision`` measures adherence to the gold set (cited ∩
+  (retrieved ∩ gold)), not grounding and not whether the citation supports the
+  claim.
 """
 
 from __future__ import annotations
@@ -96,7 +109,13 @@ def citation_precision(
     retrieved: Sequence[str],
     expected: Collection[str],
 ) -> float:
-    """Fraction of citations that were retrieved and are expected by the gold set."""
+    """Fraction of citations that were retrieved and are expected by the gold set.
+
+    This is **adherence to the gold set**, not grounding: it does not measure
+    whether the citation exists in the context (see ``citation_groundedness``)
+    nor whether it supports the claim.  With a gold set of 16 devices in a
+    corpus of ~4,959 the practical ceiling is low by construction.
+    """
 
     unique_cited = list(dict.fromkeys(cited))
     if not unique_cited:
@@ -105,13 +124,52 @@ def citation_precision(
     return sum(1 for device_id in unique_cited if device_id in supported) / len(unique_cited)
 
 
-def citation_coverage(cited: Sequence[str], expected: Collection[str]) -> float:
-    """Fraction of expected device IDs that the answer cited."""
+def citation_groundedness(cited: Sequence[str], retrieved: Sequence[str]) -> float:
+    """Fraction of distinct citations that exist in the retrieved context.
+
+    Structural grounding: cited ⊆ retrieved.  The real pipeline guarantees the
+    property (``parse_llm_output`` receives ``allowed_ids``, ``_render_answer``
+    raises ``InvalidCitation``, ``verify()`` checks the retrieved pair and
+    ``_ancestor_citations`` only appends an article present in the context).
+    The metric exists so the guarantee is **measured**: if it falls below
+    ``1.0``, something structural broke.
+
+    It uses neither the top-k nor the gold set: a legitimate citation ranked
+    below ``k`` would lose grounding through a cut the context never suffered.
+
+    Empty convention (declared): without citations it returns ``1.0`` — there
+    is no citation that can violate grounding.  "Did not cite" is measured by
+    ``gold_citation_share`` and by the per-question failure, not here.
+    """
+
+    unique_cited = list(dict.fromkeys(cited))
+    if not unique_cited:
+        return 1.0
+    context = set(retrieved)
+    return sum(1 for device_id in unique_cited if device_id in context) / len(unique_cited)
+
+
+def gold_citation_share(cited: Sequence[str], expected: Collection[str]) -> float:
+    """Fraction of the gold set that the answer cited (adherence to the gold set).
+
+    Identical formula to the one ``citation_coverage`` always had:
+    |cited ∩ gold| / |gold|.
+    """
 
     expected_set = set(expected)
     if not expected_set:
         return 0.0
     return len(set(cited) & expected_set) / len(expected_set)
+
+
+def citation_coverage(cited: Sequence[str], expected: Collection[str]) -> float:
+    """DEPRECATED (exact alias of ``gold_citation_share``).
+
+    Kept because tests, diagnose and historical reports use the name.  It
+    measures nothing different: any divergence between the two is a bug.
+    """
+
+    return gold_citation_share(cited, expected)
 
 
 def groundedness(claims_supported: Sequence[bool]) -> float:
