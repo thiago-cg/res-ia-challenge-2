@@ -48,7 +48,9 @@ export function criarCliente(base) {
       return resposta.json();
     },
 
-    async conversar({ sessao, mensagem, fatos, tempoLimite = 60000 }) {
+    // 120 s: no plano gratuito do Render (0,15 CPU) uma resposta leva ~45 s, e o primeiro acesso
+    // depois de o serviço dormir soma ~50 s para acordar.
+    async conversar({ sessao, mensagem, fatos, tempoLimite = 120000 }) {
       const corpo = { session_id: sessao, message: mensagem };
       if (fatos && Object.keys(fatos).length) corpo.facts = fatos;
 
@@ -76,7 +78,7 @@ export function criarCliente(base) {
      * Pergunta sobre a foto de um documento (Agente de Visão). `imagem` é o data URL lido em
      * anexo.js. Erros de arquivo (413, 415, 422) trazem a mensagem do servidor para a tela.
      */
-    async conversarComImagem({ sessao, mensagem, imagem, fatos, tempoLimite = 90000 }) {
+    async conversarComImagem({ sessao, mensagem, imagem, fatos, tempoLimite = 150000 }) {
       const corpo = { session_id: sessao, imagem_base64: imagem, message: mensagem || "" };
       if (fatos && Object.keys(fatos).length) corpo.facts = fatos;
 

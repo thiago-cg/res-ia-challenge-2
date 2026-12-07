@@ -18,10 +18,8 @@ services:
     plan: free            # dorme após ~15 min sem uso; o primeiro acesso leva ~50 s
     region: oregon
     buildCommand: pip install uv && uv sync --frozen
-    # As migrações são idempotentes (tabela schema_migrations): rodar a cada início é seguro.
-    startCommand: >-
-      .venv/bin/python scripts/apply_migrations.py &&
-      .venv/bin/uvicorn src.api.main:app --host 0.0.0.0 --port $PORT --no-access-log
+    # Migrações + (opcional, CARREGAR_BANCO=1) carga do banco em segundo plano + API.
+    startCommand: bash scripts/iniciar_render.sh
     healthCheckPath: /health
     autoDeploy: true
     envVars:
@@ -49,3 +47,5 @@ services:
         sync: false       # o Render pede o valor na criação; nunca vai para o repositório
       - key: LOG_LEVEL
         value: INFO
+      # Carga do banco por dentro do Render: ponha CARREGAR_BANCO=1 no painel (Environment)
+      # quando a sua rede bloquear a porta 5432. Remova depois de "[carga] Banco pronto.".
