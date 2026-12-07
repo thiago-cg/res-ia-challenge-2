@@ -850,6 +850,15 @@ def test_health_reports_ok_when_both_dependencies_are_up() -> None:
 def test_health_status_never_fakes_ok() -> None:
     assert health_status(database="ok", qdrant="unavailable")["status"] == "degraded"
     assert health_status(database="unavailable", qdrant="ok")["status"] == "degraded"
+
+
+def test_health_ignora_qdrant_quando_nao_e_usado() -> None:
+    from src.api.main import QDRANT_NAO_USADO
+
+    assert health_status(database="ok", qdrant=QDRANT_NAO_USADO)["status"] == "ok"
+    assert health_status(database="unavailable", qdrant=QDRANT_NAO_USADO)["status"] == "degraded"
+    settings = Settings(retrieval_path="fallback", dense_backend="pgvector")
+    assert SettingsHealthProbe(settings)._check_qdrant() == QDRANT_NAO_USADO
     assert health_status(database="ok", qdrant="ok")["status"] == "ok"
 
 

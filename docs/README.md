@@ -47,6 +47,7 @@ O produto não dá veredito sobre o caso, não substitui a Defensoria Pública e
 | [12 — Arquitetura multiagente](12-arquitetura-multiagente.md)            | Agentes, responsabilidades, fluxo de interação e demonstração    |
 | [13 — Relatório do protótipo multiagente](13-relatorio-prototipo-multiagente.md) | Entrega: arquitetura, agentes, fluxo, demonstração e limites |
 | [14 — MVP Android com modelos locais](14-mvp-android-local.md)           | Proposta on-device: orçamento de tokens, índice local, runtime e fases |
+| [15 — Deploy no Render](15-deploy-render.md) | API + interface + Postgres no Render com OpenRouter, passo a passo |
 | [Sistema de design](design-system.md)                                    | Marca ZELIA extraída do manual: cor, tipo, componentes e tokens  |
 
 ### Revisões, benchmarks e decisões
