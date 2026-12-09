@@ -82,6 +82,10 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             try:
                 response = await call_next(request)
             except Exception as exc:
+                # Log once, here, and answer from here. Re-raising would let
+                # Starlette's ServerErrorMiddleware render the same traceback
+                # again (unredacted) and uvicorn print a third copy, which buried
+                # the rest of the log.
                 _LOGGER.exception(
                     "http.access: %s",
                     redact_exception(exc),
@@ -94,8 +98,14 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                         "request_id": request_id,
                     },
                 )
-                raise
+                failure = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+                failure.headers[REQUEST_ID_HEADER] = request_id
+                _apply_security_headers(failure, request.url.path)
+                return failure
             response.headers[REQUEST_ID_HEADER] = request_id
+            # O id da sessão pode chegar no corpo (o endpoint o grava em
+            # request.state), não só no cabeçalho.
+            resolved_session_id = getattr(request.state, "session_id", None) or session_id
             log_event(
                 "http.access",
                 method=request.method,
@@ -103,6 +113,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                 status=response.status_code,
                 duration_ms=_elapsed_ms(start),
                 request_id=request_id,
+                session_id=resolved_session_id,
             )
             return response
 

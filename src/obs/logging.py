@@ -53,6 +53,13 @@ _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _CPF_RE = re.compile(r"(?<!\d)\d{3}[ .-]?\d{3}[ .-]?\d{3}[ .-]?\d{2}(?!\d)")
 _PHONE_RE = re.compile(r"(?<!\d)\(?\d{2}\)?\s?9?\d{4}-?\d{4}(?!\d)")
 _CEP_RE = re.compile(r"(?<!\d)\d{5}-?\d{3}(?!\d)")
+#: Machine-generated opaque token (hex digest or hyphenated UUID) anywhere in a
+#: text. Long enough that no CPF/phone/CEP pattern can match inside it, so it is
+#: safe to shield it from redaction.
+_OPAQUE_TOKEN_SEARCH_RE = re.compile(
+    r"(?<![0-9A-Za-z])(?:[0-9a-fA-F]{16,64}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}"
+    r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?![0-9A-Za-z])"
+)
 
 _RESERVED_ATTRS = frozenset(
     {
@@ -220,6 +227,10 @@ _SAFE_FIELD_SUFFIXES = (
     "_status",
 )
 
+#: Longest exception text kept in a single record. Exception groups can produce
+#: tens of kilobytes; the root cause sits at the tail, so the tail is kept.
+MAX_EXCEPTION_CHARS = 8000
+
 _MANAGED_FIELDS = frozenset(
     {"ts", "level", "logger", "message", "request_id", "session_id", "event"}
 )
@@ -287,10 +298,24 @@ def redact_pii(text: str) -> str:
     """Redact CPF, phone, e-mail and CEP from ``text``."""
     if not text:
         return text
+    # Shield machine-generated tokens first. A hex correlation id can contain a
+    # run of 8 to 11 digits between letters, which the CEP/phone patterns would
+    # otherwise rewrite as "[CEP]"/"[TELEFONE]", silently breaking the link
+    # between the log record and the X-Request-ID handed to the client. The
+    # tokens are restored verbatim at the end.
+    shielded: list[str] = []
+
+    def _shield(match: re.Match[str]) -> str:
+        shielded.append(match.group(0))
+        return "\x00" + str(len(shielded) - 1) + "\x00"
+
+    text = _OPAQUE_TOKEN_SEARCH_RE.sub(_shield, text)
     text = _EMAIL_RE.sub("[EMAIL]", text)
     text = _CPF_RE.sub(_replace_cpf, text)
     text = _PHONE_RE.sub("[TELEFONE]", text)
     text = _CEP_RE.sub("[CEP]", text)
+    for index, token in enumerate(shielded):
+        text = text.replace("\x00" + str(index) + "\x00", token)
     return text
 
 
@@ -426,10 +451,14 @@ class JsonFormatter(logging.Formatter):
 
 def _exception_text(record: logging.LogRecord, formatter: logging.Formatter) -> str | None:
     if record.exc_info:
-        return redact_pii(formatter.formatException(record.exc_info))
-    if record.exc_text:
-        return redact_pii(record.exc_text)
-    return None
+        text = redact_pii(formatter.formatException(record.exc_info))
+    elif record.exc_text:
+        text = redact_pii(record.exc_text)
+    else:
+        return None
+    if len(text) > MAX_EXCEPTION_CHARS:
+        text = "...(inicio do traceback truncado)...\n" + text[-MAX_EXCEPTION_CHARS:]
+    return text
 
 
 def _render_extra_value(value: Any) -> str:
@@ -506,3 +535,14 @@ def bind_request_context(
     finally:
         session_id_var.reset(session_token)
         request_id_var.reset(request_token)
+
+
+def bind_session_id(session_id: str | None) -> None:
+    """Bind session_id for the current context.
+
+    Used when the identifier arrives in the request body rather than in the
+    X-Session-ID header: /chat carries it in the JSON payload. The request
+    middleware resets the context when the request ends, so callers do not need
+    to unwind it themselves.
+    """
+    session_id_var.set(session_id)

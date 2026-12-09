@@ -111,3 +111,18 @@ def test_privacidade_nao_tem_interruptores_que_nao_funcionam():
     # todo interruptor que sobra precisa estar ligado a alguma ação
     for interruptor in re.findall(r"<button[^>]*role=\"switch\"[^>]*>", dlg):
         assert "disabled" not in interruptor, interruptor
+
+
+def test_nome_acessivel_do_sos_inclui_o_texto_visivel():
+    """WCAG 2.5.3: quem fala com o computador precisa dizer o que está escrito ("SOS")."""
+    botao = re.search(r'<button[^>]*id="abrir-panico"[^>]*>', HTML).group(0)
+    rotulo = re.search(r'aria-label="([^"]+)"', botao).group(1)
+    trecho = _topo().split('id="abrir-panico"', 1)[1].split("</button>", 1)[0]
+    visivel = re.search(r"<span>([^<]+)</span>", trecho).group(1).strip()
+    assert visivel.lower() in rotulo.lower(), rotulo
+
+
+def test_abrir_dialogo_respeita_o_autofocus_do_conteudo():
+    """No SOS o foco tem de nascer em "Ligar 190", e não no próprio diálogo."""
+    trecho = APP_JS.split("function abrirDialogo", 1)[1].split("function fecharDialogo", 1)[0]
+    assert 'querySelector("[autofocus]")' in trecho
