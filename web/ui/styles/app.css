@@ -622,15 +622,21 @@ a {
   display: grid;
   gap: 0;
   border-top: var(--borda-fina);
+  padding-top: var(--esp-3);
 }
 
+/*
+ * O destaque amarelo acompanha o mouse (ou o foco do teclado).
+ * Sem nenhum item sob o mouse, ele volta para a primeira pergunta.
+ * Todos os itens já têm borda e raio, então nada pula de lugar.
+ */
 .exemplo {
   display: flex;
   align-items: center;
   gap: var(--esp-3);
   width: 100%;
   padding: 14px 16px;
-  border: 0;
+  border: 1px solid transparent;
   border-bottom: var(--borda-fina);
   background: transparent;
   color: var(--cor-texto);
@@ -638,7 +644,9 @@ a {
   font-weight: var(--peso-medio);
   line-height: 1.35;
   text-align: left;
-  transition: color var(--mov-rapido) var(--curva-padrao);
+  transition:
+    background-color var(--mov-rapido) var(--curva-padrao),
+    border-color var(--mov-rapido) var(--curva-padrao);
 }
 
 .exemplo__icone {
@@ -646,26 +654,31 @@ a {
   width: 20px;
   height: 20px;
   color: var(--cor-texto-suave);
+  transition: color var(--mov-rapido) var(--curva-padrao);
 }
 
-.exemplo:hover {
-  color: var(--cor-acao);
-}
-
-.exemplo:hover .exemplo__icone {
-  color: var(--cor-acao);
-}
-
-.exemplo--destaque {
-  margin-top: var(--esp-3);
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--zelia-sol) 55%, transparent);
+.exemplos__lista:not(:hover):not(:has(.exemplo:focus-visible)) .exemplo--destaque,
+.exemplo:focus-visible {
   border-radius: var(--raio-md);
+  border-color: color-mix(in srgb, var(--zelia-sol) 55%, transparent);
   background: color-mix(in srgb, var(--zelia-sol-claro) 35%, var(--cor-superficie));
 }
 
-.exemplo--destaque .exemplo__icone {
+.exemplos__lista:not(:hover):not(:has(.exemplo:focus-visible)) .exemplo--destaque .exemplo__icone,
+.exemplo:focus-visible .exemplo__icone {
   color: var(--zelia-sol-texto);
+}
+
+@media (hover: hover) {
+  .exemplo:hover {
+    border-radius: var(--raio-md);
+    border-color: color-mix(in srgb, var(--zelia-sol) 55%, transparent);
+    background: color-mix(in srgb, var(--zelia-sol-claro) 35%, var(--cor-superficie));
+  }
+
+  .exemplo:hover .exemplo__icone {
+    color: var(--zelia-sol-texto);
+  }
 }
 
 /* --- Mensagens ----------------------------------------------------------- */
