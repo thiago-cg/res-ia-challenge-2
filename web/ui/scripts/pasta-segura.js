@@ -45,6 +45,9 @@ export function criarPastaSegura({
     aberto: q("#cofre-aviso"),
   };
   const lista = q("#cofre-lista");
+  const visor = q("#cofre-visor");
+  const visorTitulo = q("#cofre-visor-titulo");
+  let relatorioAberto = null;
   const vazio = q("#cofre-vazio");
   const botaoApagarTudo = q("#cofre-apagar-tudo");
 
@@ -90,6 +93,7 @@ export function criarPastaSegura({
     }
     lista.replaceChildren();
     vazio.hidden = true;
+    fecharVisor();
     resetarApagarTudo();
   }
 
@@ -136,32 +140,75 @@ export function criarPastaSegura({
     return b;
   }
 
+  function dataCurta(iso) {
+    const texto = formatarMomento(iso);
+    return texto.split(" às ")[0];
+  }
+
+  function horaCurta(iso) {
+    const texto = formatarMomento(iso);
+    return texto.includes(" às ") ? texto.split(" às ")[1] : texto;
+  }
+
+  function periodoDoItem(item) {
+    if (!item.inicio) return `Guardada em ${formatarMomento(item.arquivadoEm)}`;
+    const dia = dataCurta(item.inicio);
+    if (!item.fim || item.fim === item.inicio) return `${dia}, às ${horaCurta(item.inicio)}`;
+    if (dataCurta(item.fim) === dia) return `${dia}, das ${horaCurta(item.inicio)} às ${horaCurta(item.fim)}`;
+    return `${formatarMomento(item.inicio)} a ${formatarMomento(item.fim)}`;
+  }
+
   async function desenharLista() {
     const itens = await sessao.listar();
     lista.replaceChildren();
     vazio.hidden = itens.length > 0;
-    for (const item of itens) {
+    itens.forEach((item, i) => {
+      const ordem = String(itens.length - i).padStart(2, "0");
       const li = fabricarNo("li", "cofre__item");
-      const info = fabricarNo("div", "cofre__info");
-      info.append(fabricarNo("p", "cofre__titulo", tituloDoItem(item)));
-      if (!item.danificado) {
-        const origem = item.origem === "manual" ? "guardada por você" : "guardada ao apagar";
-        info.append(
+      const cabeca = fabricarNo("div", "cofre__cabeca");
+      cabeca.append(fabricarNo("span", "cofre__numero", `Registro ${ordem}`));
+      li.append(cabeca);
+      if (item.danificado) {
+        li.append(fabricarNo("p", "cofre__titulo", "Registro danificado: não pode ser lido."));
+      } else {
+        const origem = item.origem === "manual" ? "Guardada por você" : "Guardada ao apagar a conversa";
+        li.append(
+          fabricarNo("p", "cofre__titulo", `Conversa · ${periodoDoItem(item)}`),
           fabricarNo(
             "p",
             "cofre__meta",
-            `${plural(item.total, "mensagem", "mensagens")} · ${plural(item.perguntas, "pergunta sua", "perguntas suas")} · ${origem} em ${formatarMomento(item.arquivadoEm)}`,
+            `${plural(item.total, "mensagem", "mensagens")} · ${plural(item.perguntas, "pergunta", "perguntas")} · ${origem} em ${formatarMomento(item.arquivadoEm)}`,
           ),
         );
       }
       const acoes = fabricarNo("div", "cofre__acoes");
       if (!item.danificado) {
-        acoes.append(botaoItem("Ver relatório", "ver", item.id), botaoItem("Baixar", "baixar", item.id));
+        acoes.append(
+          botaoItem("Abrir relatório", "ver", item.id, "cofre__acao cofre__acao--principal"),
+          botaoItem("Baixar", "baixar", item.id, "cofre__acao"),
+        );
       }
-      acoes.append(botaoItem("Excluir", "excluir", item.id, "botao botao--secundario botao--compacto botao--destrutivo"));
-      li.append(info, acoes);
+      acoes.append(botaoItem("Excluir", "excluir", item.id, "cofre__acao cofre__acao--destrutiva"));
+      li.append(acoes);
       lista.append(li);
-    }
+    });
+  }
+
+  /* --- leitor do relatório, dentro da própria Pasta -------------------- */
+
+  function abrirVisor(r) {
+    relatorioAberto = r;
+    visorTitulo.textContent = `Registro nº ${r.numero}`;
+    visor.srcdoc = r.htmlVisor;
+    dialogo.classList.add("dialogo--relatorio");
+    mostrar("relatorio");
+    q("#cofre-voltar")?.focus();
+  }
+
+  function fecharVisor() {
+    relatorioAberto = null;
+    visor.srcdoc = "";
+    dialogo.classList.remove("dialogo--relatorio");
   }
 
   async function relatorioDe(id) {
@@ -195,9 +242,7 @@ export function criarPastaSegura({
     dizer(erros.aberto, "");
     try {
       if (acao === "ver") {
-        const r = await relatorioDe(id);
-        const url = linkTemporario(r.html, "text/html");
-        if (!window.open(url, "_blank", "noopener")) baixar(`${r.nome}.html`, url);
+        abrirVisor(await relatorioDe(id));
       } else if (acao === "baixar") {
         const r = await relatorioDe(id);
         baixar(`${r.nome}.html`, linkTemporario(r.html, "text/html"));
@@ -223,10 +268,25 @@ export function criarPastaSegura({
     }
   }
 
+  /**
+   * Pede ao navegador para não apagar a Pasta quando faltar espaço ou depois de dias sem uso.
+   * É só um pedido: o navegador pode negar, e janelas privadas apagam tudo ao fechar.
+   */
+  async function pedirPersistencia() {
+    try {
+      if (navigator.storage?.persist && !(await navigator.storage.persisted?.())) {
+        await navigator.storage.persist();
+      }
+    } catch {
+      /* sem suporte: segue como antes */
+    }
+  }
+
   /* --- formulários ------------------------------------------------------ */
 
   async function abrirComPin(pin) {
     sessao = await cofre.desbloquear(pin);
+    pedirPersistencia();
     limparSensivel();
     mostrar("aberto");
     await desenharLista();
@@ -242,6 +302,7 @@ export function criarPastaSegura({
     if (pin !== campos.novoPin2.value) return dizer(erros.novo, "Os dois PINs não são iguais.");
     try {
       await cofre.criar(pin);
+      await pedirPersistencia();
       await abrirComPin(pin);
       anunciar("Pasta segura criada.");
     } catch {
@@ -317,6 +378,46 @@ export function criarPastaSegura({
     } catch {
       dizer(erros.aberto, "Não foi possível apagar a Pasta segura.");
     }
+  });
+
+  q("#cofre-voltar").addEventListener("click", async () => {
+    reiniciarOcioso();
+    fecharVisor();
+    mostrar("aberto");
+    await desenharLista();
+  });
+
+  // Imprime o documento padrão (sem as cores do app), numa moldura escondida.
+  q("#cofre-imprimir").addEventListener("click", () => {
+    reiniciarOcioso();
+    if (!relatorioAberto) return;
+    const moldura = document.createElement("iframe");
+    moldura.setAttribute("sandbox", "allow-same-origin allow-modals");
+    moldura.setAttribute("aria-hidden", "true");
+    moldura.tabIndex = -1;
+    moldura.style.cssText = "position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none";
+    moldura.addEventListener(
+      "load",
+      () => {
+        try {
+          moldura.contentWindow.focus();
+          moldura.contentWindow.print();
+        } catch {
+          dizer(erros.aberto, "Não foi possível imprimir. Use Baixar e imprima o arquivo.");
+        }
+        window.setTimeout(() => moldura.remove(), 60_000);
+      },
+      { once: true },
+    );
+    moldura.srcdoc = relatorioAberto.html;
+    dialogo.append(moldura);
+  });
+
+  q("#cofre-baixar-aberto").addEventListener("click", () => {
+    reiniciarOcioso();
+    if (!relatorioAberto) return;
+    baixar(`${relatorioAberto.nome}.html`, linkTemporario(relatorioAberto.html, "text/html"));
+    anunciar("Relatório baixado. Guarde o arquivo em local seguro.");
   });
 
   dialogo.addEventListener("pointerdown", reiniciarOcioso);

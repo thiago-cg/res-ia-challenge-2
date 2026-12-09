@@ -454,15 +454,28 @@
     </form>
 
     <div data-cofre="aberto" hidden>
+      <p class="cofre__legenda">Conversas guardadas neste aparelho</p>
       <div class="dialogo__acoes cofre__topo">
         <button class="botao botao--secundario botao--compacto" type="button" id="cofre-guardar-atual">Guardar a conversa atual</button>
         <button class="botao botao--secundario botao--compacto" type="button" id="cofre-bloquear">Bloquear</button>
       </div>
       <p class="dialogo__nota dialogo__nota--alerta" id="cofre-aviso" role="alert" hidden></p>
-      <p class="dialogo__texto" id="cofre-vazio" hidden>Nenhuma conversa guardada ainda. Ao apagar uma conversa em Privacidade, ela fica aqui.</p>
+      <p class="dialogo__texto cofre__vazio" id="cofre-vazio" hidden>Nenhuma conversa guardada ainda. Ao apagar uma conversa em Privacidade, ela fica aqui.</p>
       <ul class="cofre__lista" id="cofre-lista"></ul>
       <p class="dialogo__nota">Os relatórios são um registro seu, com dia e hora. Eles não provam sozinhos o que aconteceu; a delegacia, a Defensoria ou um advogado dirão como usá-los. A pasta tranca sozinha depois de 5 minutos sem uso.</p>
       <button class="botao botao--secundario botao--largo botao--destrutivo" type="button" id="cofre-apagar-tudo">Apagar a Pasta segura</button>
+    </div>
+
+    <div data-cofre="relatorio" hidden>
+      <div class="cofre__barra">
+        <button class="cofre__acao" type="button" id="cofre-voltar">← Voltar à lista</button>
+        <p class="cofre__barra-titulo" id="cofre-visor-titulo"></p>
+        <div class="cofre__barra-acoes">
+          <button class="cofre__acao" type="button" id="cofre-imprimir">Imprimir ou PDF</button>
+          <button class="cofre__acao" type="button" id="cofre-baixar-aberto">Baixar</button>
+        </div>
+      </div>
+      <iframe class="cofre__visor" id="cofre-visor" title="Relatório da conversa guardada" sandbox="allow-same-origin allow-modals"></iframe>
     </div>
   </dialog>
 
