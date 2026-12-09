@@ -1328,7 +1328,8 @@ a {
 }
 
 .telefone--principal .telefone__nome {
-  opacity: 0.78;
+  /* 0,78 dava 3,89:1 sobre o cartão branco (reprovado em AA para 10,5 px). */
+  opacity: 0.9;
 }
 
 .telefone--verde {
@@ -1362,7 +1363,8 @@ a {
   border-top: 1px solid rgba(255, 253, 248, 0.24);
   font-size: 12px;
   line-height: 1.5;
-  color: rgba(255, 253, 248, 0.8);
+  /* 0,8 dava 4,48:1 sobre o azul da emergência; 0,85 passa em AA (4,85:1). */
+  color: rgba(255, 253, 248, 0.85);
 }
 
 /* --- Abstenção e erro ---------------------------------------------------- */

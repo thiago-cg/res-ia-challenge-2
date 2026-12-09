@@ -56,3 +56,11 @@ def test_calculadora_codigo_e_saida_passam_na_suite_node() -> None:
     assert resultado.returncode == 0, resultado.stdout + resultado.stderr
     assert re.search(r"^[ \t]*[#ℹ][ \t]*fail 0[ \t]*$", resultado.stdout, re.MULTILINE)
     assert re.search(r"^[ \t]*[#ℹ][ \t]*pass [1-9]\d*[ \t]*$", resultado.stdout, re.MULTILINE)
+
+
+def test_acao_primaria_do_aviso_nao_usa_texto_branco_sobre_o_laranja() -> None:
+    """Branco sobre #ff9f0a dá 2,06:1; a ação primária do primeiro acesso precisa passar em AA."""
+    fachada = (UI / "styles" / "fachada.css").read_text(encoding="utf-8")
+    regra = re.search(r"\.calc-aviso__botao--principal\s*\{([^}]*)\}", fachada).group(1)
+    assert "color: #fff" not in regra
+    assert "color: var(--calc-funcao-texto)" in regra

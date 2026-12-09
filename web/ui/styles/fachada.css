@@ -21,6 +21,9 @@ body:not(.fachada-ativa) > #fachada {
   --calc-funcao: #a5a5a5;
   --calc-funcao-texto: #000;
   --calc-funcao-ativa: #d9d9d9;
+  /* Laranja da calculadora do sistema. Branco sobre ele dá 2,06:1 e reprova em AA para
+     texto grande; fica assim de propósito, porque a fachada tem de parecer a calculadora
+     que já vem no aparelho. Por isso nenhum texto pequeno usa esta cor como fundo. */
   --calc-operador: #ff9f0a;
   --calc-operador-ativa: #fcc78d;
   --calc-cartao: #1c1c1e;
@@ -193,5 +196,7 @@ body:not(.fachada-ativa) > #fachada {
   font-weight: 600;
   cursor: pointer;
 }
-.calc-aviso__botao--principal { flex: 1; background: var(--calc-operador); color: #fff; }
+/* Texto escuro: branco sobre o laranja da calculadora dá 2,06:1 (reprovado em AA).
+   Com tinta, a ação primária do primeiro acesso fica em 10,2:1. */
+.calc-aviso__botao--principal { flex: 1; background: var(--calc-operador); color: var(--calc-funcao-texto); }
 .calc-aviso__botao:focus-visible { outline: 3px solid var(--calc-operador); outline-offset: 2px; }

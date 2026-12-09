@@ -950,7 +950,7 @@ async function conectar() {
     const saude = await estado.api.saude(10000);
     estado.modo = "api";
     aplicarSaude(saude);
-    const restaurou = await ativarFluxoDuravel();
+    const restaurou = await ativarFluxoDuravel(saude);
     if (restaurou) {
       renderThread();
       rolarParaFim(true);
@@ -973,7 +973,13 @@ async function conectar() {
  * Detecta se o servidor oferece o fluxo durável e, se sim, retoma a conversa existente.
  * A ausência do recurso é normal: cai no caminho legado sem alarde.
  */
-async function ativarFluxoDuravel() {
+async function ativarFluxoDuravel(saude) {
+  if (!saude?.capabilities?.durable) {
+    // Sem o recurso anunciado, o caminho legado é a resposta certa: não vale
+    // gastar duas chamadas (e um 500 no log) a cada abertura de aba.
+    estado.duravelAtivo = false;
+    return false;
+  }
   try {
     if (!duravel) duravel = criarClienteDuravel(estado.api?.base || "", {});
     const atual = await duravel.conversaAtual();
@@ -994,7 +1000,9 @@ async function ativarFluxoDuravel() {
     }
     estado.duravelAtivo = Boolean(estado.conversaId);
     return restaurou;
-  } catch {
+  } catch (erro) {
+    // Silêncio aqui esconderia falha de configuração: registra e cai no legado.
+    console.warn("fluxo durável indisponível; usando o caminho legado", erro);
     estado.duravelAtivo = false;
     return false;
   }
@@ -1006,7 +1014,10 @@ function abrirDialogo(dialogo) {
   if (!dialogo) return;
   if (typeof dialogo.showModal === "function") {
     dialogo.showModal();
-    dialogo.focus();
+    // O showModal() já leva o foco ao primeiro [autofocus] do conteúdo, mas o focus()
+    // no próprio diálogo desfazia isso: no SOS o foco precisa nascer em "Ligar 190".
+    const alvo = dialogo.querySelector("[autofocus]");
+    (alvo || dialogo).focus();
   } else {
     dialogo.setAttribute("open", "");
   }
