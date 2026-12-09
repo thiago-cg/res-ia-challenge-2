@@ -53,7 +53,10 @@ def autenticar(conn: Any, token: str | None) -> uuid.UUID | None:
 
     if not token or len(token) > 512:
         return None
-    with conn.cursor() as cur:
+    # A conexão da API abre com row_factory=dict_row, então a linha é dict: pedir
+    # o cursor com a mesma fábrica torna a leitura explícita (era row[0] e
+    # estourava KeyError: 0 em toda requisição autenticada).
+    with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
             SELECT id FROM conversations
@@ -64,7 +67,7 @@ def autenticar(conn: Any, token: str | None) -> uuid.UUID | None:
             (_hash(token),),
         )
         row = cur.fetchone()
-    return row[0] if row else None
+    return row["id"] if row else None
 
 
 COLUNAS_PUBLICAS = "id, created_at, last_seen_at, expires_at, deleted_at, purged_at"

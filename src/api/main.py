@@ -70,7 +70,7 @@ from src.generate.verify import verify
 from src.index.embed import Encoder, get_encoder
 from src.index.pgvector import dense_search, fts_search
 from src.index.qdrant import QdrantDenseSearcher
-from src.obs.logging import configure_logging
+from src.obs.logging import bind_session_id, configure_logging
 from src.retrieve.citations import CitationCatalog
 from src.retrieve.expand import artigo_id
 from src.retrieve.hybrid import DenseSearcher, FtsSearcher, QdrantSearcher
@@ -1123,6 +1123,10 @@ def create_app(
     @app.post("/chat", response_model=ChatResponse)
     def chat(payload: ChatRequest, http_request: Request) -> ChatResponse:
         request_id = getattr(http_request.state, "request_id", None) or uuid4().hex
+        # O id da sessão chega no corpo, não no cabeçalho: liga ao contexto para
+        # que os eventos da recuperação e da geração também o carreguem.
+        bind_session_id(payload.session_id)
+        http_request.state.session_id = payload.session_id
         logger.info(
             "chat_request request_id=%s session_id=%s",
             request_id,
@@ -1189,6 +1193,8 @@ def create_app(
         """Pergunta sobre a foto de um documento. A foto não é guardada nem registrada em log."""
 
         request_id = getattr(http_request.state, "request_id", None) or uuid4().hex
+        bind_session_id(payload.session_id)
+        http_request.state.session_id = payload.session_id
         try:
             imagem = decodificar_base64(payload.imagem_base64)
             mime = validar_imagem(imagem)

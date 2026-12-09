@@ -100,6 +100,28 @@ def test_text_formatter_keeps_safe_extras_and_redacts_context() -> None:
     assert "maria@example.com" not in line
 
 
+def test_hex_request_id_survives_pii_redaction() -> None:
+    """A hex UUID with a long digit run must not be rewritten as [CEP]/[TELEFONE].
+
+    Regression: 15.6% of generated request ids were being corrupted because a
+    run of 8 to 11 digits between hex letters matches the CEP/phone patterns,
+    which broke the link between the log and the X-Request-ID given to the
+    client.
+    """
+    # 8 consecutive digits (44959274) between hex letters.
+    request_id = "8fa4de12c1dc44959274ca052e419b3a"
+
+    with capture_json_events() as stream:
+        with bind_request_context(request_id=request_id):
+            log_event("http.access", request_id=request_id, status=200)
+
+    payload = json.loads(stream.getvalue().strip())
+
+    assert payload["request_id"] == request_id
+    assert "[CEP]" not in json.dumps(payload)
+    assert "[TELEFONE]" not in json.dumps(payload)
+
+
 def test_request_and_session_propagate_to_events() -> None:
     with capture_json_events() as stream:
         with bind_request_context(request_id="req-42", session_id="sess-42"):
