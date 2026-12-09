@@ -555,8 +555,14 @@ function fatosAtuais() {
   return fatos;
 }
 
-async function enviar(texto) {
+/*
+ * `consulta` é o que vai para a API quando difere do que aparece na tela.
+ * O /chat não guarda histórico: cada mensagem é buscada sozinha na base.
+ * Por isso "Explicar de outro jeito" precisa reenviar a pergunta original.
+ */
+async function enviar(texto, consulta) {
   const limpo = String(texto || "").trim().slice(0, LIMITE_CARACTERES);
+  const paraApi = String(consulta || limpo).trim().slice(0, LIMITE_CARACTERES);
   const anexo = estado.anexo;
   if ((!limpo && !anexo) || estado.ocupado) return;
 
@@ -564,6 +570,7 @@ async function enviar(texto) {
   atualizarEnviar();
 
   const pergunta = { papel: "usuario", texto: limpo, em: agoraIso() };
+  if (paraApi !== limpo) pergunta.consulta = paraApi;
   if (anexo) pergunta.imagem = anexo;
   estado.mensagens.push(pergunta);
   el.thread.appendChild(renderUsuario(limpo, anexo));
@@ -579,17 +586,17 @@ async function enviar(texto) {
     const resposta = anexo
       ? await estado.api.conversarComImagem({
           sessao: estado.sessao,
-          mensagem: limpo,
+          mensagem: paraApi,
           imagem: anexo.dataUrl,
           fatos: fatosAtuais(),
         })
       : estado.modo === "demo"
-        ? await respostaComAtraso(limpo)
+        ? await respostaComAtraso(paraApi)
         : estado.duravelAtivo
-          ? await enviarDuravel(limpo)
+          ? await enviarDuravel(paraApi)
           : await estado.api.conversar({
               sessao: estado.sessao,
-              mensagem: limpo,
+              mensagem: paraApi,
               fatos: fatosAtuais(),
             });
 
@@ -633,6 +640,17 @@ async function enviar(texto) {
  * ChatResponse que a interface já sabe renderizar. Se a aba fechar no meio, a próxima abertura
  * retoma — nada é reenviado.
  */
+/* Última pergunta de verdade, pulando os pedidos de "explicar de outro jeito". */
+function perguntaOriginal() {
+  const ultima = [...estado.mensagens]
+    .reverse()
+    .find((item) => item.papel === "usuario" && item.texto);
+  if (!ultima) return "";
+  return ultima.consulta
+    ? ultima.consulta.replace(/\n\nExplique de forma mais simples, com palavras do dia a dia\.$/, "")
+    : ultima.texto;
+}
+
 async function enviarDuravel(texto) {
   const envio = await duravel.enviar(estado.conversaId, {
     mensagem: texto,
@@ -1083,7 +1101,11 @@ function ligarEventos() {
     }
 
     if (tipo === "explicar") {
-      enviar("Explique de forma mais simples, por favor.");
+      const original = perguntaOriginal();
+      enviar(
+        "Explique de forma mais simples, por favor.",
+        original ? `${original}\n\nExplique de forma mais simples, com palavras do dia a dia.` : undefined,
+      );
       return;
     }
 
