@@ -160,6 +160,10 @@ class Settings(BaseSettings):
     #: gateway's own routing.
     openrouter_provider_only: str = ""
 
+    audio_studio_url: str = ""
+    audio_studio_api_key: str = ""
+    audio_studio_timeout: float = Field(default=120.0, gt=0)
+
     @model_validator(mode="after")
     def reject_gguf_models(self) -> "Settings":
         for field in GGUF_FIELDS:

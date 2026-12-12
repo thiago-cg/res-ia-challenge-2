@@ -957,6 +957,7 @@ def _mount_v1(app: FastAPI, settings: Settings) -> None:
     capacidade, então montar sempre é seguro; a flag controla se a interface as usa.
     """
 
+    from src.api.audio import criar_router_audio
     from src.api.conversations import criar_router
     from src.api.runs import criar_router_runs
 
@@ -971,6 +972,10 @@ def _mount_v1(app: FastAPI, settings: Settings) -> None:
         prefix="/api/v1",
     )
     app.include_router(criar_router_runs(conectar=conectar), prefix="/api/v1")
+    app.include_router(
+        criar_router_audio(conectar=conectar, settings=settings),
+        prefix="/api/v1",
+    )
 
 
 def _mount_interface(app: FastAPI) -> None:

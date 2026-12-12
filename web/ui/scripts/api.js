@@ -71,5 +71,57 @@ export function criarCliente(base) {
 
       return resposta.json();
     },
+    async listarPresetsAudio(conversaId, tempoLimite = 15000) {
+      const resposta = await comTempoLimite(
+        `${raiz}/api/v1/conversations/${encodeURIComponent(conversaId)}/audio/presets`,
+        {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        },
+        tempoLimite,
+      );
+
+      if (!resposta.ok) {
+        throw new ErroApi("Não foi possível carregar os presets de áudio.", {
+          status: resposta.status,
+          tipo: "http",
+        });
+      }
+
+      return resposta.json();
+    },
+
+    async gerarAudioPreset({
+      conversaId,
+      presetId,
+      variables = {},
+      tempoLimite = 120000,
+    }) {
+      const resposta = await comTempoLimite(
+        `${raiz}/api/v1/conversations/${encodeURIComponent(conversaId)}/audio/generate`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "audio/wav",
+          },
+          body: JSON.stringify({
+            preset_id: presetId,
+            variables,
+          }),
+        },
+        tempoLimite,
+      );
+
+      if (!resposta.ok) {
+        throw new ErroApi("Não foi possível gerar o áudio.", {
+          status: resposta.status,
+          tipo: "http",
+        });
+      }
+
+      return resposta.blob();
+    },
   };
 }

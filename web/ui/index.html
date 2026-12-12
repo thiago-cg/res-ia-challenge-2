@@ -113,6 +113,14 @@
         <span class="selo__ponto" aria-hidden="true"></span>
         <span id="selo-texto">Verificando base…</span>
       </span>
+      <button class="botao botao--sair" type="button" id="sair-rapido" aria-label="Sair rapidamente">
+        <svg class="i" aria-hidden="true"><use href="#i-olho-oculto"/></svg>
+        <span>Sair</span>
+      </button>
+      <button class="botao botao--panico" type="button" id="abrir-panico" aria-haspopup="dialog" aria-label="SOS: botão de pânico">
+        <svg class="i" aria-hidden="true"><use href="#i-alerta"/></svg>
+        <span>SOS</span>
+      </button>
       <button class="botao botao--fantasma" type="button" id="abrir-privacidade">
         <svg class="i" aria-hidden="true"><use href="#i-cadeado"/></svg>
         <span class="botao__texto">Privacidade</span>
@@ -301,6 +309,35 @@
     <div class="dialogo__acoes">
       <button class="botao botao--secundario" type="button" id="data-limpar">Limpar</button>
       <button class="botao botao--primario" type="button" id="data-aplicar">Aplicar</button>
+    </div>
+  </dialog>
+
+  <dialog class="dialogo dialogo--panico" id="dialogo-panico" tabindex="-1" aria-labelledby="titulo-panico">
+    <div class="dialogo__cabecalho">
+      <h2 class="dialogo__titulo" id="titulo-panico">Botão de pânico</h2>
+      <button class="botao botao--icone" type="button" data-fechar aria-label="Fechar">
+        <svg class="i" aria-hidden="true"><use href="#i-fechar"/></svg>
+      </button>
+    </div>
+    <p class="dialogo__texto">Se você corre perigo agora, ligue para a polícia.</p>
+    <a class="botao botao--panico botao--grande botao--largo" id="panico-ligar" href="tel:190" autofocus>
+      <svg class="i" aria-hidden="true"><use href="#i-telefone"/></svg>
+      Ligar 190
+    </a>
+    <div class="panico__audio">
+      <button class="botao botao--secundario botao--grande botao--largo panico__mic" type="button" id="panico-mic" aria-pressed="false">
+        <svg class="i" aria-hidden="true"><use href="#i-microfone"/></svg>
+        <span id="panico-mic-texto">Reproduzir áudio de apoio</span>
+      </button>
+      <p class="panico__nota panico__nota--aviso" id="panico-mic-aviso" role="status" hidden></p>
+    </div>
+    <section class="panico__audios" id="panico-audios" aria-label="Áudios de apoio" hidden></section>
+    <div class="panico__rodape">
+      <button class="botao botao--secundario botao--largo" type="button" id="panico-sair">
+        <svg class="i" aria-hidden="true"><use href="#i-olho-oculto"/></svg>
+        Sair rápido
+      </button>
+      <p class="panico__nota">Fecha esta tela e volta para a calculadora.</p>
     </div>
   </dialog>
 
