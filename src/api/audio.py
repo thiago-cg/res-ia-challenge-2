@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
-from contextlib import AbstractContextManager
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.auth import token_do_cookie
-
 
 PERSONA_VOZ = {
     "amiga": "bruna",
