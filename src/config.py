@@ -193,6 +193,10 @@ class Settings(BaseSettings):
     #: gateway's own routing.
     openrouter_provider_only: str = ""
 
+    audio_studio_url: str = ""
+    audio_studio_api_key: str = ""
+    audio_studio_timeout: float = Field(default=120.0, gt=0)
+
     #: Agente de Visão (Semana 5). "auto" usa o OpenRouter quando LLM_PROVIDER=openrouter e o
     #: leitor simulado nos demais casos; "desligado" faz o envio de foto responder com o pedido
     #: de digitar a pergunta.

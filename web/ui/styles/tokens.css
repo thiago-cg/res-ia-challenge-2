@@ -49,6 +49,9 @@
   --cor-panico-texto: var(--zelia-branco);
   --cor-emergencia: var(--zelia-azul);
   --cor-emergencia-texto: var(--zelia-branco);
+  --cor-panico: #b3261e;
+  --cor-panico-hover: #8f1d17;
+  --cor-panico-texto: var(--zelia-branco);
 
   /* --- Tipografia -------------------------------------------------------- */
   --fonte-texto: "Afacad Flux", system-ui, "Segoe UI", sans-serif;

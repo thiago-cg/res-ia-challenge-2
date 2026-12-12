@@ -73,10 +73,28 @@ export function criarCliente(base) {
 
       return resposta.json();
     },
+    async listarPresetsAudio(conversaId, tempoLimite = 15000) {
+      const resposta = await comTempoLimite(
+        `${raiz}/api/v1/conversations/${encodeURIComponent(conversaId)}/audio/presets`,
+        {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        },
+        tempoLimite,
+      );
+
+      if (!resposta.ok) {
+        throw new ErroApi("Não foi possível carregar os presets de áudio.", {
+          status: resposta.status,
+          tipo: "http",
+        });
+      }
+
+      return resposta.json();
+    },
 
     /**
-     * Pergunta sobre a foto de um documento (Agente de Visão). `imagem` é o data URL lido em
-     * anexo.js. Erros de arquivo (413, 415, 422) trazem a mensagem do servidor para a tela.
+     * Pergunta sobre a foto de um documento (Agente de Visão).
      */
     async conversarComImagem({ sessao, mensagem, imagem, fatos, tempoLimite = 150000 }) {
       const corpo = { session_id: sessao, imagem_base64: imagem, message: mensagem || "" };
@@ -109,9 +127,7 @@ export function criarCliente(base) {
     },
 
     /**
-     * Delegacias mais próximas. POST (e não GET) para que a localização nunca
-     * apareça em query string, histórico ou log de acesso. A localização não é
-     * guardada aqui: sai da função junto com a resposta.
+     * Delegacias mais próximas. POST para não expor a localização em query string.
      */
     async servicosProximos(corpo, tempoLimite = 15000) {
       const resposta = await comTempoLimite(
@@ -132,6 +148,39 @@ export function criarCliente(base) {
       }
 
       return resposta.json();
+    },
+
+    async gerarAudioPreset({
+      conversaId,
+      presetId,
+      variables = {},
+      tempoLimite = 120000,
+    }) {
+      const resposta = await comTempoLimite(
+        `${raiz}/api/v1/conversations/${encodeURIComponent(conversaId)}/audio/generate`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "audio/wav",
+          },
+          body: JSON.stringify({
+            preset_id: presetId,
+            variables,
+          }),
+        },
+        tempoLimite,
+      );
+
+      if (!resposta.ok) {
+        throw new ErroApi("Não foi possível gerar o áudio.", {
+          status: resposta.status,
+          tipo: "http",
+        });
+      }
+
+      return resposta.blob();
     },
   };
 }

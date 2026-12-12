@@ -10,11 +10,12 @@ import { ErroAnexo, descreverImagem, lerImagem, normalizarImagem } from "./anexo
 import { ErroApi, criarCliente } from "./api.js";
 import { escapar, markdown } from "./markdown.js";
 import { criarPainelDelegacias } from "./delegacias.js";
-import { criarPainelPanico } from "./panico.js";
 import { criarPermissaoLocalizacao } from "./localizacao.js";
 import { criarPastaSegura } from "./pasta-segura.js";
 import { EXEMPLOS, EXEMPLO_EMERGENCIA, RESPOSTAS_DEMO, respostaDemo } from "./demo.js";
 import { criarClienteDuravel, novoIdMensagem } from "./durable.js";
+import { criarPainelPanico } from "./panico.js";
+import { voltarParaCalculadora } from "./saida.js";
 
 const CHAVE_HISTORICO = "zelia.historico.v1";
 const CHAVE_PREFERENCIAS = "zelia.preferencias.v1";
@@ -1300,6 +1301,7 @@ function iniciar() {
   el.dialogoFontes = document.getElementById("dialogo-fontes");
   el.abrirPrivacidade = document.getElementById("abrir-privacidade");
   el.abrirPanico = document.getElementById("abrir-panico");
+  el.sairRapido = document.getElementById("sair-rapido");
   el.abrirFontes = document.getElementById("abrir-fontes");
   el.switchHistorico = document.getElementById("switch-historico");
   el.apagarConversa = document.getElementById("apagar-conversa");
@@ -1321,6 +1323,263 @@ function iniciar() {
   el.anexoRemover = document.getElementById("anexo-remover");
   el.anexoErro = document.getElementById("anexo-erro");
   el.placeholderPadrao = el.campo.placeholder;
+
+  const painelPanico = criarPainelPanico({
+    dialogo: document.getElementById("dialogo-panico"),
+    slot: document.getElementById("panico-audios"),
+    sair: document.getElementById("panico-sair"),
+    microfone: document.getElementById("panico-mic"),
+    microfoneTexto: document.getElementById("panico-mic-texto"),
+    aviso: document.getElementById("panico-mic-aviso"),
+    abrirDialogo,
+    fecharDialogo,
+    anunciar,
+    emitir: (nome, detail) => document.dispatchEvent(new CustomEvent(nome, { detail })),
+  });
+
+  // INTEGRACAO_AUDIO_PANICO_V1
+  const slotAudioPanico = document.getElementById("panico-audios");
+  const avisoAudioPanico = document.getElementById("panico-mic-aviso");
+
+  let painelAudioAtivo = false;
+  let versaoRequisicaoAudio = 0;
+  let audioPanicoAtual = null;
+  let urlAudioPanicoAtual = null;
+  let finalizarAudioPanico = null;
+  let presetAudioSelecionado = null;
+  let campoPontoReferencia = null;
+
+  function avisarAudioPanico(mensagem) {
+    if (!avisoAudioPanico) return;
+    avisoAudioPanico.textContent = mensagem;
+    avisoAudioPanico.hidden = !mensagem;
+  }
+
+  function liberarAudioPanico() {
+    versaoRequisicaoAudio += 1;
+
+    if (audioPanicoAtual) {
+      audioPanicoAtual.pause();
+      audioPanicoAtual.removeAttribute("src");
+      audioPanicoAtual.load();
+      audioPanicoAtual = null;
+    }
+
+    if (urlAudioPanicoAtual) {
+      URL.revokeObjectURL(urlAudioPanicoAtual);
+      urlAudioPanicoAtual = null;
+    }
+
+    const finalizar = finalizarAudioPanico;
+    finalizarAudioPanico = null;
+    if (finalizar) finalizar();
+  }
+
+  function mostrarCampoReferenciaPanico(preset, area) {
+    campoPontoReferencia = null;
+
+    if (preset?.id !== "02") return;
+
+    const grupo = document.createElement("div");
+    const rotulo = document.createElement("label");
+    const campo = document.createElement("input");
+    const nota = document.createElement("small");
+
+    rotulo.textContent = "Ponto de referência confirmado";
+    campo.type = "text";
+    campo.maxLength = 100;
+    campo.required = true;
+    campo.autocomplete = "off";
+    campo.placeholder = "Informe um ponto de referência";
+    nota.textContent = "Digite o ponto de referência que deseja incluir no áudio.";
+
+    grupo.append(rotulo, campo, nota);
+    area.append(grupo);
+    campoPontoReferencia = campo;
+  }
+
+  document.addEventListener("zelia:panico:abrir", async (evento) => {
+    const slot = evento.detail?.slot || slotAudioPanico;
+    if (!slot) return;
+
+    painelAudioAtivo = true;
+    liberarAudioPanico();
+    presetAudioSelecionado = null;
+    campoPontoReferencia = null;
+    avisarAudioPanico("");
+
+    const status = document.createElement("p");
+    status.textContent = "Carregando opções de áudio...";
+    slot.replaceChildren(status);
+    slot.hidden = false;
+
+    if (!estado.conversaId) {
+      status.textContent = "Não foi possível identificar a conversa. Aguarde a conexão e tente novamente.";
+      return;
+    }
+
+    const versao = versaoRequisicaoAudio;
+
+    try {
+      const catalogo = await estado.api.listarPresetsAudio(estado.conversaId);
+
+      if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
+
+      const presets = Array.isArray(catalogo?.presets) ? catalogo.presets : [];
+
+      if (!presets.length) {
+        status.textContent = "Nenhuma opção de áudio está disponível no momento.";
+        return;
+      }
+
+      const grupo = document.createElement("div");
+      const rotulo = document.createElement("label");
+      const seletor = document.createElement("select");
+      const referencia = document.createElement("div");
+      const instrucao = document.createElement("small");
+
+      rotulo.textContent = "Escolha o contexto do áudio";
+      seletor.required = true;
+
+      const inicial = document.createElement("option");
+      inicial.value = "";
+      inicial.textContent = "Selecione uma opção";
+      inicial.disabled = true;
+      inicial.selected = true;
+      seletor.append(inicial);
+
+      for (const preset of presets) {
+        if (!preset?.id) continue;
+
+        const opcao = document.createElement("option");
+        opcao.value = preset.id;
+        opcao.textContent = [
+          preset.context_label,
+          preset.situation,
+          preset.persona
+        ].filter(Boolean).join(" — ");
+
+        seletor.append(opcao);
+      }
+
+      seletor.addEventListener("change", () => {
+        presetAudioSelecionado = presets.find(
+          (item) => item.id === seletor.value
+        ) || null;
+
+        referencia.replaceChildren();
+        mostrarCampoReferenciaPanico(presetAudioSelecionado, referencia);
+        avisarAudioPanico("");
+      });
+
+      instrucao.textContent = "O áudio será gerado somente quando você pressionar o botão de reprodução.";
+
+      grupo.append(rotulo, seletor, referencia, instrucao);
+      slot.replaceChildren(grupo);
+      slot.hidden = false;
+
+    } catch (erro) {
+      if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
+      status.textContent = "Não foi possível carregar as opções de áudio. Tente novamente.";
+      console.error("Falha ao carregar catálogo de áudio:", erro);
+    }
+  });
+
+  document.addEventListener("zelia:panico:audio", (evento) => {
+    const detalhe = evento.detail || {};
+
+    if (detalhe.acao === "parar") {
+      liberarAudioPanico();
+      return;
+    }
+
+    if (detalhe.acao !== "tocar" || !painelAudioAtivo) return;
+
+    if (!estado.conversaId || !presetAudioSelecionado) {
+      avisarAudioPanico("Selecione uma opção de áudio antes de continuar.");
+      return;
+    }
+
+    const variaveis = {};
+
+    if (presetAudioSelecionado.id === "02") {
+      const ponto = campoPontoReferencia?.value?.trim();
+
+      if (!ponto) {
+        avisarAudioPanico("Informe o ponto de referência antes de gerar o áudio.");
+        campoPontoReferencia?.focus();
+        return;
+      }
+
+      variaveis.PONTO_REFERENCIA = ponto;
+    }
+
+    if (typeof detalhe.assumir !== "function") return;
+
+    // A posse do evento precisa ser assumida sincronamente.
+    detalhe.assumir();
+
+    liberarAudioPanico();
+    const versao = versaoRequisicaoAudio;
+    finalizarAudioPanico = detalhe.aoTerminar || null;
+    avisarAudioPanico("Gerando áudio...");
+
+    (async () => {
+      try {
+        const blob = await estado.api.gerarAudioPreset({
+          conversaId: estado.conversaId,
+          presetId: presetAudioSelecionado.id,
+          variables: variaveis,
+        });
+
+        if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
+
+        urlAudioPanicoAtual = URL.createObjectURL(blob);
+        const player = new Audio(urlAudioPanicoAtual);
+        audioPanicoAtual = player;
+
+        player.addEventListener("ended", () => {
+          if (audioPanicoAtual !== player) return;
+          liberarAudioPanico();
+          avisarAudioPanico("");
+        }, { once: true });
+
+        player.addEventListener("error", () => {
+          if (audioPanicoAtual !== player) return;
+          liberarAudioPanico();
+          avisarAudioPanico("Não foi possível reproduzir o áudio.");
+        }, { once: true });
+
+        await player.play();
+
+        if (audioPanicoAtual === player) {
+          avisarAudioPanico("");
+        }
+
+      } catch (erro) {
+        if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
+
+        liberarAudioPanico();
+        avisarAudioPanico("Não foi possível gerar ou reproduzir o áudio. Tente novamente.");
+        console.error("Falha na geração do áudio de apoio:", erro);
+      }
+    })();
+  });
+
+  document.addEventListener("zelia:panico:fechar", () => {
+    painelAudioAtivo = false;
+    liberarAudioPanico();
+    presetAudioSelecionado = null;
+    campoPontoReferencia = null;
+    avisarAudioPanico("");
+  });
+
+  el.abrirPanico.addEventListener("click", () => {
+    if (document.body.classList.contains("contexto-aberto")) fecharContexto();
+    painelPanico.abrir();
+  });
+
+  el.sairRapido.addEventListener("click", () => voltarParaCalculadora());
 
   const preferencias = lerPreferencias();
   estado.historico = preferencias.historico;
@@ -1356,23 +1615,6 @@ function iniciar() {
   el.abrirCofre.addEventListener("click", () => {
     if (document.body.classList.contains("contexto-aberto")) fecharContexto({ devolverFoco: false });
     pastaSegura.abrir();
-  });
-
-  const painelPanico = criarPainelPanico({
-    dialogo: document.getElementById("dialogo-panico"),
-    slot: document.getElementById("panico-audios"),
-    sair: document.getElementById("panico-sair"),
-    microfone: document.getElementById("panico-mic"),
-    microfoneTexto: document.getElementById("panico-mic-texto"),
-    aviso: document.getElementById("panico-mic-aviso"),
-    abrirDialogo,
-    fecharDialogo,
-    anunciar,
-    emitir: (nome, detail) => document.dispatchEvent(new CustomEvent(nome, { detail })),
-  });
-  el.abrirPanico.addEventListener("click", () => {
-    if (document.body.classList.contains("contexto-aberto")) fecharContexto();
-    painelPanico.abrir();
   });
 
   sincronizarPrivacidade();
