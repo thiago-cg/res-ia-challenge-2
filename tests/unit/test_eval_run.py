@@ -17,6 +17,18 @@ from src.eval.run import (
 
 DATA = Path(__file__).resolve().parents[2] / "data" / "eval"
 QUESTIONS = DATA / "questions.jsonl"
+WORK = Path(__file__).resolve().parents[2] / ".agwork" / "e31" / "test_eval_run"
+
+
+# O tmp_path do pytest morre neste host (ACL nega listdir no diretorio de
+# temporarios do sandbox: PermissionError WinError 5). O fixture abaixo mantem
+# o contrato que os testes usam — um diretorio isolado por teste — e troca so a
+# raiz para uma area gravavel do workspace. Nenhuma assercao muda.
+@pytest.fixture()
+def tmp_path(request: pytest.FixtureRequest) -> Path:
+    path = WORK / request.node.name
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def perfect_pipeline(question: dict[str, Any]) -> PipelineResult:
@@ -88,6 +100,59 @@ def test_perfect_pipeline_meets_default_thresholds(
     assert report.failures == []
     assert report.threshold_failures == []
     assert report.passed is True
+
+
+def test_citation_precision_is_diagnostic_and_passed_is_reachable(
+    questions: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    """G3.1: uma rodada com todos os gates ok passa mesmo com cp=0,90.
+
+    RED no HEAD: ``citation_precision=0.9000 < 0.9500`` entrava em
+    ``threshold_failures`` e ``passed`` era falso por construcao.
+    """
+
+    singles = [
+        question
+        for question in questions
+        if question["categoria"] not in {"emergencia", "fora_do_corpus"}
+        and len(question["device_ids"]) == 1
+    ][:2]
+    assert len(singles) == 2
+    extras = {item["id"]: f"lmp/art{9000 + index}" for index, item in enumerate(singles)}
+
+    def pipeline(question: dict[str, Any]) -> PipelineResult:
+        result = perfect_pipeline(question)
+        extra = extras.get(question["id"])
+        if extra is None:
+            return result
+        return PipelineResult(
+            retrieved_ids=[*result.retrieved_ids, extra],
+            answer=result.answer,
+            latency_ms=result.latency_ms,
+            citations=[*result.citations, extra],
+            claims_supported=list(result.claims_supported),
+        )
+
+    out = tmp_path / "last_run.json"
+    report = run_eval(questions, pipeline=pipeline, out_path=out)
+
+    assert report.citation_precision == pytest.approx(0.9)
+    assert report.gold_citation_share == pytest.approx(1.0)
+    assert report.citation_groundedness == pytest.approx(1.0)
+    assert report.thresholds["citation_precision"] == pytest.approx(0.95)
+    assert report.threshold_failures == []
+    assert report.passed is True
+    assert report.failures == []
+
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["citation_precision"] == pytest.approx(0.9)
+    assert payload["thresholds"]["citation_precision"] == pytest.approx(0.95)
+    assert "citation_precision" not in "".join(payload["threshold_failures"])
+    assert payload["passed"] is True
+
+    from src.eval.run import DIAGNOSTIC_ONLY_METRICS
+
+    assert "citation_precision" in DIAGNOSTIC_ONLY_METRICS
 
 
 def test_partial_pipeline_fails_thresholds(questions: list[dict[str, Any]], tmp_path: Path) -> None:

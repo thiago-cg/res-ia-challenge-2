@@ -28,6 +28,7 @@ data/processed/*
 .superpowers/
 .claude/progress/
 .opencode/
+.agwork/
 
 # Benchmark scratch
 data/eval/cache/
@@ -44,5 +45,7 @@ Thumbs.db
 
 # Sweep caches and derived inputs (regenerable, see docs/reviews/benchmark-consolidado.md)
 data/eval/_*
+# Registros por pergunta sao regeneraveis; rodadas curadas sao comitadas explicitamente (git add -f).
+data/eval/runs/
 data/eval/d2q_questions.json
 data/eval/questions_safety.jsonl

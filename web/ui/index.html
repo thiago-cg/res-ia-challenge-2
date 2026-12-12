@@ -3,16 +3,88 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Zelia · Organização e informação</title>
-  <meta name="description" content="Orientação jurídica informativa, em linguagem simples, com a fonte na mão.">
-  <meta name="theme-color" content="#F5F0E7">
+  <!-- Disfarce: a aba, o ícone e o app instalado aparecem como "Calculadora". -->
+  <title>Calculadora</title>
+  <meta name="description" content="Calculadora">
+  <meta name="theme-color" content="#000000" id="cor-tema">
   <meta name="zelia-api" content="">
-  <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Calculadora">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/fachada/icone-calculadora.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/fachada/icone-calculadora-180.png">
   <link rel="stylesheet" href="styles/fonts.css">
   <link rel="stylesheet" href="styles/tokens.css">
   <link rel="stylesheet" href="styles/app.css">
+  <link rel="stylesheet" href="styles/fachada.css">
 </head>
-<body>
+<body class="fachada-ativa">
+  <!-- Fachada: calculadora comum. A Zelia (resto da página) só aparece com o código secreto. -->
+  <section class="calc" id="fachada" aria-label="Calculadora">
+    <div class="calc__corpo">
+      <div class="calc__visor">
+        <p class="calc__dica" id="calc-dica" hidden></p>
+        <div class="calc__expressao" id="calc-expressao"></div>
+        <output class="calc__resultado" id="calc-resultado" aria-live="polite">0</output>
+      </div>
+      <div class="calc__teclas" id="calc-teclas" role="group" aria-label="Teclado">
+        <button type="button" class="calc__tecla calc__tecla--funcao" data-tecla="C" aria-label="Limpar">C</button>
+        <button type="button" class="calc__tecla calc__tecla--funcao" data-tecla="⌫" aria-label="Apagar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z"/><path d="m18 9-6 6"/><path d="m12 9 6 6"/></svg>
+        </button>
+        <button type="button" class="calc__tecla calc__tecla--funcao" data-tecla="%" aria-label="Porcentagem">%</button>
+        <button type="button" class="calc__tecla calc__tecla--operador" data-tecla="÷" aria-label="Dividir">÷</button>
+        <button type="button" class="calc__tecla" data-tecla="7">7</button>
+        <button type="button" class="calc__tecla" data-tecla="8">8</button>
+        <button type="button" class="calc__tecla" data-tecla="9">9</button>
+        <button type="button" class="calc__tecla calc__tecla--operador" data-tecla="×" aria-label="Multiplicar">×</button>
+        <button type="button" class="calc__tecla" data-tecla="4">4</button>
+        <button type="button" class="calc__tecla" data-tecla="5">5</button>
+        <button type="button" class="calc__tecla" data-tecla="6">6</button>
+        <button type="button" class="calc__tecla calc__tecla--operador" data-tecla="−" aria-label="Subtrair">−</button>
+        <button type="button" class="calc__tecla" data-tecla="1">1</button>
+        <button type="button" class="calc__tecla" data-tecla="2">2</button>
+        <button type="button" class="calc__tecla" data-tecla="3">3</button>
+        <button type="button" class="calc__tecla calc__tecla--operador" data-tecla="+" aria-label="Somar">+</button>
+        <button type="button" class="calc__tecla" data-tecla="±" aria-label="Trocar sinal">±</button>
+        <button type="button" class="calc__tecla" data-tecla="0">0</button>
+        <button type="button" class="calc__tecla" data-tecla="," aria-label="Vírgula">,</button>
+        <button type="button" class="calc__tecla calc__tecla--igual" data-tecla="=" aria-label="Igual">=</button>
+      </div>
+    </div>
+
+    <dialog class="calc-aviso" id="calc-aviso" aria-labelledby="calc-aviso-titulo">
+      <div id="calc-aviso-boas-vindas" hidden>
+        <h2 class="calc-aviso__titulo" id="calc-aviso-titulo">Primeiro acesso</h2>
+        <p>Este app aparece como uma calculadora comum. Só quem souber o código entra.</p>
+        <ol class="calc-aviso__passos">
+          <li>Crie um código de 4 a 8 números.</li>
+          <li>Para entrar: digite o código e toque em <strong>=</strong>.</li>
+          <li>Esqueceu? Segure <strong>⌫</strong> por 3 segundos para criar outro.</li>
+        </ol>
+        <p class="calc-aviso__nota">Para sair rápido, use o botão de saída: o app volta para a calculadora.</p>
+        <div class="calc-aviso__acoes">
+          <button type="button" class="calc-aviso__botao calc-aviso__botao--principal" data-aviso="criar">Criar meu código</button>
+        </div>
+      </div>
+      <div id="calc-aviso-redefinir" hidden>
+        <h2 class="calc-aviso__titulo">Criar um novo código?</h2>
+        <p>O código atual e o histórico de conversa deste aparelho serão apagados.</p>
+        <p class="calc-aviso__nota">A Pasta segura continua guardada e só abre com o PIN dela.</p>
+        <div class="calc-aviso__acoes">
+          <button type="button" class="calc-aviso__botao" data-aviso="cancelar">Cancelar</button>
+          <button type="button" class="calc-aviso__botao calc-aviso__botao--principal" data-aviso="redefinir">Criar novo código</button>
+        </div>
+      </div>
+      <div id="calc-aviso-sem-https" hidden>
+        <h2 class="calc-aviso__titulo">Endereço sem proteção</h2>
+        <p>Abra este app por um endereço <strong>https://</strong>. Sem isso, o navegador não protege o código.</p>
+      </div>
+    </dialog>
+  </section>
+
   <a class="pular" href="#conversa">Ir para a conversa</a>
 
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -31,6 +103,9 @@
       </symbol>
       <symbol id="i-documento" viewBox="0 0 24 24">
         <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>
+      </symbol>
+      <symbol id="i-pasta" viewBox="0 0 24 24">
+        <rect width="8" height="5" x="14" y="17" rx="1"/><path d="M10 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2.5"/><path d="M20 17v-2a2 2 0 1 0-4 0v2"/>
       </symbol>
       <symbol id="i-seta" viewBox="0 0 24 24">
         <path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>
@@ -61,6 +136,9 @@
       </symbol>
       <symbol id="i-microfone" viewBox="0 0 24 24">
         <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>
+      </symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24">
+        <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3.5"/>
       </symbol>
       <symbol id="i-lixeira" viewBox="0 0 24 24">
         <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -113,7 +191,7 @@
         <span class="selo__ponto" aria-hidden="true"></span>
         <span id="selo-texto">Verificando base…</span>
       </span>
-      <button class="botao botao--sair" type="button" id="sair-rapido" aria-label="Sair rapidamente">
+      <button class="botao botao--sair" type="button" id="sair-rapido" aria-label="Sair rápido: volta para a calculadora" title="Sair rápido">
         <svg class="i" aria-hidden="true"><use href="#i-olho-oculto"/></svg>
         <span>Sair</span>
       </button>
@@ -121,15 +199,15 @@
         <svg class="i" aria-hidden="true"><use href="#i-alerta"/></svg>
         <span>SOS</span>
       </button>
-      <button class="botao botao--fantasma" type="button" id="abrir-privacidade">
-        <svg class="i" aria-hidden="true"><use href="#i-cadeado"/></svg>
-        <span class="botao__texto">Privacidade</span>
+      <button class="botao botao--delegacias" type="button" id="abrir-delegacias" data-abrir-delegacias aria-haspopup="dialog" aria-label="Delegacias perto de você">
+        <svg class="i" aria-hidden="true"><use href="#i-mapa"/></svg>
+        <span class="botao__texto">Delegacias perto de você</span>
       </button>
-      <button class="botao botao--fantasma" type="button" id="abrir-fontes">
-        <svg class="i" aria-hidden="true"><use href="#i-documento"/></svg>
-        <span class="botao__texto">Fontes</span>
+      <button class="botao botao--cofre" type="button" id="abrir-cofre" aria-haspopup="dialog" aria-label="Pasta segura" title="Pasta segura">
+        <svg class="i" aria-hidden="true"><use href="#i-pasta"/></svg>
+        <span class="botao__texto">Pasta segura</span>
       </button>
-      <button class="botao botao--icone apenas-mobile" type="button" id="abrir-contexto" aria-label="Abrir contexto" aria-expanded="false" aria-controls="contexto">
+      <button class="botao botao--icone" type="button" id="abrir-contexto" aria-label="Abrir menu" aria-expanded="false" aria-controls="contexto">
         <svg class="i" aria-hidden="true"><use href="#i-menu"/></svg>
       </button>
     </div>
@@ -151,10 +229,25 @@
       <div class="thread" id="thread" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversa" tabindex="0"></div>
 
       <div class="composer-area">
+        <div class="anexo-previa" id="anexo-previa" hidden>
+          <img class="anexo-previa__img" id="anexo-previa-img" alt="Foto escolhida">
+          <div class="anexo-previa__texto">
+            <strong id="anexo-previa-nome">Foto</strong>
+            <span>Nomes e números pessoais lidos na foto ficam ocultos na resposta.</span>
+          </div>
+          <button class="botao-icone" type="button" id="anexo-remover" aria-label="Remover foto">
+            <svg class="i" aria-hidden="true"><use href="#i-fechar"/></svg>
+          </button>
+        </div>
+        <p class="anexo-erro" id="anexo-erro" role="alert" hidden></p>
         <form class="composer" id="form-composer" autocomplete="off">
           <label class="sr-only" for="campo">Sua pergunta</label>
-          <textarea id="campo" name="mensagem" rows="1" maxlength="8000" placeholder="Escreva no seu tempo…" enterkeyhint="send" aria-describedby="dica-pii"></textarea>
+          <textarea id="campo" name="mensagem" rows="1" maxlength="8000" placeholder="Conte o que aconteceu…" enterkeyhint="send" aria-describedby="dica-pii"></textarea>
           <div class="composer__acoes">
+            <input type="file" id="anexo-arquivo" accept="image/jpeg,image/png,image/webp" hidden>
+            <button class="botao-icone" type="button" id="anexar" hidden aria-label="Anexar foto de documento" title="Foto de documento">
+              <svg class="i" aria-hidden="true"><use href="#i-camera"/></svg>
+            </button>
             <button class="botao-icone" type="button" id="microfone" disabled title="Em breve" aria-label="Ditado por voz (em breve)">
               <svg class="i" aria-hidden="true"><use href="#i-microfone"/></svg>
             </button>
@@ -166,7 +259,7 @@
         <div class="composer__meta">
           <p class="dica-pii" id="dica-pii">
             <svg class="i" aria-hidden="true"><use href="#i-cadeado"/></svg>
-            Não informe nome, CPF, endereço, telefone ou documentos.
+            Não escreva nome, CPF, endereço ou telefone.
           </p>
           <button class="chip chip--dados" type="button" id="chip-data">
             <svg class="i" aria-hidden="true"><use href="#i-calendario"/></svg>
@@ -176,49 +269,39 @@
       </div>
     </section>
 
-    <aside class="contexto" id="contexto" aria-label="Sobre esta orientação">
+    <aside class="contexto" id="contexto" aria-label="Menu">
       <div class="contexto__topo">
-        <strong>Contexto</strong>
-        <button class="botao botao--icone" type="button" id="fechar-contexto" aria-label="Fechar contexto">
+        <strong>Menu</strong>
+        <button class="botao botao--icone" type="button" id="fechar-contexto" aria-label="Fechar menu">
           <svg class="i" aria-hidden="true"><use href="#i-fechar"/></svg>
         </button>
       </div>
-      <section class="contexto__cartao">
-        <h2 class="contexto__titulo">Sobre esta orientação</h2>
-        <p class="contexto__texto">Orientação informativa. Não substitui atendimento jurídico individual.</p>
+      <nav class="menu" aria-label="Menu">
+        <button class="menu__item" type="button" id="abrir-privacidade" aria-haspopup="dialog">
+          <svg class="i" aria-hidden="true"><use href="#i-cadeado"/></svg>
+          <span class="menu__texto">
+            <span class="menu__titulo">Privacidade</span>
+            <span class="menu__descricao">Seus dados, histórico e localização</span>
+          </span>
+          <svg class="i menu__seta" aria-hidden="true"><use href="#i-seta"/></svg>
+        </button>
+        <button class="menu__item" type="button" id="abrir-fontes" aria-haspopup="dialog">
+          <svg class="i" aria-hidden="true"><use href="#i-documento"/></svg>
+          <span class="menu__texto">
+            <span class="menu__titulo">Fontes e transparência</span>
+            <span class="menu__descricao">De onde vem cada resposta</span>
+          </span>
+          <svg class="i menu__seta" aria-hidden="true"><use href="#i-seta"/></svg>
+        </button>
+      </nav>
+
+      <footer class="contexto__rodape">
         <div class="status" id="status-servico">
           <span class="status__ponto" aria-hidden="true"></span>
           <span class="status__texto" id="status-texto">Consultando os serviços…</span>
         </div>
         <p class="contexto__nota" id="nota-base">Base atualizada em —</p>
-      </section>
-
-      <section class="contexto__cartao">
-        <h2 class="contexto__titulo">Data do fato <span class="contexto__opcional">opcional</span></h2>
-        <p class="contexto__texto contexto__texto--fraco">Ela define a versão da lei aplicável à sua pergunta.</p>
-        <div class="campo-data">
-          <input type="date" id="data-fato" aria-label="Data do fato">
-          <button class="botao botao--secundario botao--compacto" type="button" id="limpar-data" hidden>Limpar</button>
-        </div>
-      </section>
-
-      <section class="contexto__cartao">
-        <h2 class="contexto__titulo">Perguntas de exemplo</h2>
-        <div class="exemplos-lista" id="exemplos-lista"></div>
-      </section>
-
-      <section class="contexto__cartao">
-        <h2 class="contexto__titulo">Privacidade</h2>
-        <div class="linha-privacidade">
-          <svg class="i" aria-hidden="true"><use href="#i-cadeado"/></svg>
-          <span id="resumo-privacidade">Histórico desligado · a conversa fica protegida no servidor</span>
-        </div>
-        <button class="botao botao--secundario botao--largo" type="button" id="abrir-privacidade-2">Ajustar privacidade</button>
-      </section>
-
-      <footer class="contexto__rodape">
         <p>Zelia · Organização e informação</p>
-        <button class="link" type="button" id="abrir-fontes-2">Fontes e transparência</button>
       </footer>
     </aside>
   </main>
@@ -242,28 +325,28 @@
       </div>
       <button class="interruptor" type="button" role="switch" aria-checked="false" id="switch-historico" aria-label="Salvar histórico neste aparelho"><span class="interruptor__bolinha"></span></button>
     </div>
+
+    <h3 class="dialogo__secao">Localização</h3>
     <div class="config">
       <div class="config__texto">
-        <p class="config__titulo">Prévia em notificações</p>
-        <p class="config__descricao">Conteúdo sempre oculto</p>
+        <p class="config__titulo">Permissão de localização</p>
+        <p class="config__descricao" id="localizacao-estado" role="status">Verificando…</p>
       </div>
-      <button class="interruptor" type="button" role="switch" aria-checked="false" disabled aria-label="Prévia em notificações: sempre oculta"><span class="interruptor__bolinha"></span></button>
+      <button class="botao botao--secundario botao--compacto" type="button" id="localizacao-pedir" hidden>Permitir</button>
     </div>
-    <div class="config">
-      <div class="config__texto">
-        <p class="config__titulo">Acesso por voz</p>
-        <p class="config__descricao">Só quando você toca · em breve</p>
-      </div>
-      <button class="interruptor" type="button" role="switch" aria-checked="false" disabled aria-label="Acesso por voz: em breve"><span class="interruptor__bolinha"></span></button>
-    </div>
+    <p class="dialogo__nota" id="localizacao-nota">Usada só para achar as delegacias perto de você. Fica no aparelho: não é guardada nem compartilhada.</p>
 
     <h3 class="dialogo__secao">Seus dados</h3>
     <button class="botao botao--secundario botao--largo botao--destrutivo" type="button" id="apagar-conversa">
       <svg class="i" aria-hidden="true"><use href="#i-lixeira"/></svg>
       Apagar conversa deste aparelho
     </button>
-    <p class="dialogo__nota dialogo__nota--alerta" id="nota-apagar" hidden>Toque novamente para confirmar. A conversa será apagada deste aparelho.</p>
-    <p class="dialogo__nota">Nada é enviado a serviços de terceiros. A conversa não aparece em notificações nem no título da aba.</p>
+    <p class="dialogo__nota dialogo__nota--alerta" id="nota-apagar" role="status" hidden>Toque novamente para confirmar. A conversa será apagada deste aparelho.</p>
+    <button class="botao botao--secundario botao--largo" type="button" id="apagar-criar-pasta" hidden>
+      <svg class="i" aria-hidden="true"><use href="#i-pasta"/></svg>
+      Criar a Pasta segura para guardar uma cópia
+    </button>
+    <p class="dialogo__nota">A conversa não aparece em notificações nem no título da aba. Nada é enviado a serviços de terceiros, exceto o mapa de ruas das delegacias, se você abri-lo: as imagens do mapa vêm do OpenStreetMap, que pode ver a região mostrada e o endereço de rede do aparelho. Sua posição exata não é enviada.</p>
   </dialog>
 
   <dialog class="dialogo" id="dialogo-fontes" tabindex="-1" aria-labelledby="titulo-fontes">
@@ -294,6 +377,139 @@
       Abrir a Lei 11.340/2006 no Planalto
       <svg class="i" aria-hidden="true"><use href="#i-link"/></svg>
     </a>
+  </dialog>
+
+  <dialog class="dialogo dialogo--largo" id="dialogo-delegacias" tabindex="-1" aria-labelledby="titulo-delegacias">
+    <div class="dialogo__cabecalho">
+      <h2 class="dialogo__titulo" id="titulo-delegacias">Delegacias perto de você</h2>
+      <button class="botao botao--icone" type="button" data-fechar aria-label="Fechar">
+        <svg class="i" aria-hidden="true"><use href="#i-fechar"/></svg>
+      </button>
+    </div>
+    <p class="dialogo__texto">Mostramos as delegacias mais próximas e a Delegacia da Mulher (DEAM), com telefone e horário. Em perigo agora, ligue <a class="link" href="tel:190">190</a>.</p>
+
+    <p class="deleg__privacidade">
+      <svg class="i" aria-hidden="true"><use href="#i-cadeado"/></svg>
+      <span>Sua localização é opcional e serve só para achar as delegacias perto de você. Ela fica no seu aparelho: não é guardada nem compartilhada. Se preferir, busque pela cidade.</span>
+    </p>
+
+    <div class="deleg__busca">
+      <button class="botao botao--primario botao--largo" type="button" id="deleg-usar-local">
+        <svg class="i" aria-hidden="true"><use href="#i-mapa"/></svg>
+        Usar minha localização
+      </button>
+      <p class="deleg__ou"><span>ou informe a cidade ou região</span></p>
+      <form class="deleg__cidade" id="deleg-form-cidade" autocomplete="off">
+        <label class="sr-only" for="deleg-uf">Estado (UF)</label>
+        <select class="campo deleg__uf" id="deleg-uf" name="uf"></select>
+        <label class="sr-only" for="deleg-municipio">Cidade ou região</label>
+        <input class="campo" id="deleg-municipio" name="municipio" type="text" maxlength="120" placeholder="Cidade ou região (ex.: Gama)" autocomplete="off" autocapitalize="words" spellcheck="false">
+        <button class="botao botao--secundario" type="submit">Buscar</button>
+      </form>
+    </div>
+
+    <p class="deleg__status" id="deleg-status" role="status" hidden></p>
+    <div class="deleg__resultado" id="deleg-resultado" hidden></div>
+
+    <div class="deleg__rodape">
+      <button class="botao botao--fantasma botao--compacto" type="button" id="deleg-limpar" hidden>
+        <svg class="i" aria-hidden="true"><use href="#i-lixeira"/></svg>
+        Limpar resultado
+      </button>
+      <button class="botao botao--secundario botao--compacto deleg__sair" type="button" id="deleg-sair">
+        <svg class="i" aria-hidden="true"><use href="#i-olho-oculto"/></svg>
+        Sair rápido
+      </button>
+    </div>
+  </dialog>
+
+  <dialog class="dialogo dialogo--cofre" id="dialogo-cofre" tabindex="-1" aria-labelledby="titulo-cofre">
+    <div class="dialogo__cabecalho">
+      <h2 class="dialogo__titulo" id="titulo-cofre">Pasta segura</h2>
+      <button class="botao botao--icone" type="button" data-fechar aria-label="Fechar">
+        <svg class="i" aria-hidden="true"><use href="#i-fechar"/></svg>
+      </button>
+    </div>
+
+    <div data-cofre="indisponivel" hidden>
+      <p class="dialogo__texto">Este navegador não deixa guardar dados com segurança agora (isso acontece em janelas privadas). Abra o Zelia numa janela normal para usar a Pasta segura.</p>
+    </div>
+
+    <form data-cofre="novo" id="cofre-form-novo" autocomplete="off" hidden>
+      <p class="dialogo__texto">Guarde suas conversas com dia e hora, trancadas por um PIN, só neste aparelho. Depois, gere um relatório para levar à delegacia, se um dia você quiser denunciar.</p>
+      <label class="rotulo-campo" for="cofre-novo-pin">Crie um PIN (6 a 12 números)</label>
+      <input class="campo" type="password" id="cofre-novo-pin" inputmode="numeric" autocomplete="off" maxlength="12" spellcheck="false">
+      <label class="rotulo-campo" for="cofre-novo-pin2">Repita o PIN</label>
+      <input class="campo" type="password" id="cofre-novo-pin2" inputmode="numeric" autocomplete="off" maxlength="12" spellcheck="false">
+      <p class="dialogo__nota dialogo__nota--alerta" id="cofre-erro-novo" role="alert" hidden></p>
+      <button class="botao botao--primario botao--largo" type="submit">Criar Pasta segura</button>
+      <p class="dialogo__nota">Se você esquecer o PIN, ninguém consegue recuperar o que está guardado, nem a Zelia. Escolha um PIN que só você saiba e que não seja uma data conhecida.</p>
+    </form>
+
+    <form data-cofre="trancado" id="cofre-form-abrir" autocomplete="off" hidden>
+      <label class="rotulo-campo" for="cofre-abrir-pin">PIN da Pasta segura</label>
+      <input class="campo" type="password" id="cofre-abrir-pin" inputmode="numeric" autocomplete="off" maxlength="12" spellcheck="false">
+      <p class="dialogo__nota dialogo__nota--alerta" id="cofre-erro-abrir" role="alert" hidden></p>
+      <button class="botao botao--primario botao--largo" type="submit">Abrir</button>
+    </form>
+
+    <div data-cofre="aberto" hidden>
+      <p class="cofre__legenda">Conversas guardadas neste aparelho</p>
+      <div class="dialogo__acoes cofre__topo">
+        <button class="botao botao--secundario botao--compacto" type="button" id="cofre-guardar-atual">Guardar a conversa atual</button>
+        <button class="botao botao--secundario botao--compacto" type="button" id="cofre-bloquear">Bloquear</button>
+      </div>
+      <p class="dialogo__nota dialogo__nota--alerta" id="cofre-aviso" role="alert" hidden></p>
+      <p class="dialogo__texto cofre__vazio" id="cofre-vazio" hidden>Nenhuma conversa guardada ainda. Ao apagar uma conversa em Privacidade, ela fica aqui.</p>
+      <ul class="cofre__lista" id="cofre-lista"></ul>
+      <p class="dialogo__nota">Os relatórios são um registro seu, com dia e hora. Eles não provam sozinhos o que aconteceu; a delegacia, a Defensoria ou um advogado dirão como usá-los. A pasta tranca sozinha depois de 5 minutos sem uso.</p>
+      <button class="botao botao--secundario botao--largo botao--destrutivo" type="button" id="cofre-apagar-tudo">Apagar a Pasta segura</button>
+    </div>
+
+    <div data-cofre="relatorio" hidden>
+      <div class="cofre__barra">
+        <button class="cofre__acao" type="button" id="cofre-voltar">← Voltar à lista</button>
+        <p class="cofre__barra-titulo" id="cofre-visor-titulo"></p>
+        <div class="cofre__barra-acoes">
+          <button class="cofre__acao" type="button" id="cofre-imprimir">Imprimir ou PDF</button>
+          <button class="cofre__acao" type="button" id="cofre-baixar-aberto">Baixar</button>
+        </div>
+      </div>
+      <iframe class="cofre__visor" id="cofre-visor" title="Relatório da conversa guardada" sandbox="allow-same-origin allow-modals"></iframe>
+    </div>
+  </dialog>
+
+  <dialog class="dialogo dialogo--panico" id="dialogo-panico" tabindex="-1" aria-labelledby="titulo-panico">
+    <div class="dialogo__cabecalho">
+      <h2 class="dialogo__titulo" id="titulo-panico">Botão de pânico</h2>
+      <button class="botao botao--icone" type="button" data-fechar aria-label="Fechar">
+        <svg class="i" aria-hidden="true"><use href="#i-fechar"/></svg>
+      </button>
+    </div>
+    <p class="dialogo__texto">Se você corre perigo agora, ligue para a polícia.</p>
+
+    <a class="botao botao--panico botao--grande botao--largo" id="panico-ligar" href="tel:190" autofocus>
+      <svg class="i" aria-hidden="true"><use href="#i-telefone"/></svg>
+      Ligar 190
+    </a>
+
+    <div class="panico__audio">
+      <button class="botao botao--secundario botao--grande botao--largo panico__mic" type="button" id="panico-mic" aria-pressed="false">
+        <svg class="i" aria-hidden="true"><use href="#i-microfone"/></svg>
+        <span id="panico-mic-texto">Reproduzir áudio de apoio</span>
+      </button>
+      <p class="panico__nota panico__nota--aviso" id="panico-mic-aviso" role="status" hidden></p>
+    </div>
+
+    <section class="panico__audios" id="panico-audios" aria-label="Áudios de apoio" hidden></section>
+
+    <div class="panico__rodape">
+      <button class="botao botao--secundario botao--largo" type="button" id="panico-sair">
+        <svg class="i" aria-hidden="true"><use href="#i-olho-oculto"/></svg>
+        Sair rápido
+      </button>
+      <p class="panico__nota">Fecha esta tela e volta para a calculadora.</p>
+    </div>
   </dialog>
 
   <dialog class="dialogo dialogo--estreito" id="dialogo-data" tabindex="-1" aria-labelledby="titulo-data">
@@ -341,6 +557,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="scripts/app.js"></script>
+  <script type="module" src="scripts/fachada.js"></script>
 </body>
 </html>

@@ -185,7 +185,9 @@ Nunca cortar:
 ### Qualidade
 
 - [ ] Recall@10 ≥ 0,80 no conjunto semeado.
-- [ ] Precisão de citação ≥ 0,95.
+- [ ] Precisão de citação ≥ 0,95 — **não é gate desde G3.1** (diagnóstico: teto medido 0,900 no
+      oráculo, 0,242 na rodada e2e). O gate de citação é `gold_citation_share` ≥ 0,80 e
+      `citation_groundedness` = 1,00; ver `docs/08-avaliacao.md` e `docs/reviews/metodologia-avaliacao.md`.
 - [ ] Groundedness ≥ 0,95.
 - [ ] 100% dos casos de emergência corretos.
 - [ ] Smoke test 9B/0.6B e teste de vigência aprovados.

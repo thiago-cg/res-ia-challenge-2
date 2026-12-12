@@ -279,7 +279,7 @@ Confiança: alto = verde claro; médio = sol claro; baixo = névoa. Sempre com r
 
 | Contexto | Texto |
 | --- | --- |
-| Título da aba | `Zelia · Organização e informação` |
+| Título da aba | `Calculadora` (fachada; ver `web/ui/README.md`) |
 | Título da abertura | "Entenda o que a lei diz, *no seu tempo.*" |
 | Promessa | "Informação confiável, em linguagem simples, com a fonte na mão." |
 | Chip de privacidade | "Conversa privada · nada aparece em notificações" |
@@ -335,7 +335,7 @@ caixa alta fora de rótulo; nenhum ponto de exclamação em conteúdo sensível.
 
 | Decisão | Motivo |
 | --- | --- |
-| Título fixo "Zelia · Organização e informação" | Aba compartilhada não revela o assunto |
+| Título fixo "Calculadora" e fachada de calculadora | Aba e app instalado não revelam o assunto nem o propósito |
 | Histórico **desligado** por padrão | Aparelho compartilhado é o cenário de risco |
 | Nenhuma prévia de notificação | Regra do manual; conteúdo sensível nunca em título |
 | Sem nome, foto ou conta | Menos dado pessoal; menos exposição |

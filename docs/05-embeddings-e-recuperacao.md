@@ -112,7 +112,7 @@ O payload não carrega o texto completo: a hidratação vem do Postgres por `(de
 ```text
 Indexação:  harrier-oss-v1-0.6b -> pgvector (denso)
 Consulta:   harrier-oss-v1-0.6b -> pgvector + FTS
-Rerank:     pplx-embed-v2-late-0.6b sobre o top 50 (opcional)
+Rerank:     pplx-embed-v2-late-0.6b sobre o pool (search_depth, 200 por padrão)
 ```
 
 Esse caminho existe para o protótipo rodar em qualquer máquina. Ele **não** é o desenho combinado: perde o índice multivector do 9B e usa outro espaço vetorial na primeira etapa. O Harrier é fallback, não a escolha principal.
@@ -256,11 +256,11 @@ Regras:
 2. Extrair fatos (contrato de entendimento da consulta).
 3. Reescrever e dividir em subperguntas (máx. 3, em paralelo).
 4. Para cada subpergunta:
-   a. busca densa no pgvector (top 50, operador `<=>`);
-   b. busca lexical no FTS (top 50, `websearch_to_tsquery`);
+   a. busca densa no pgvector (top `search_depth`, 200 por padrão; operador `<=>`);
+   b. busca lexical no FTS (top `search_depth`, 200 por padrão; `websearch_to_tsquery`);
    c. fundir por RRF (k=60);
    d. unir as subperguntas (máx. 150).
-5. Rerank opcional com pplx 0.6B sobre o top 50.
+5. Rerank opcional com pplx 0.6B sobre o pool de candidatos (`search_depth`).
 6. Deduplicar por artigo, mantendo a folha de maior score.
 7. Selecionar 10 dispositivos; expandir para o artigo completo.
 8. Hidratar texto, citação e explicação no Postgres.
@@ -442,7 +442,7 @@ A API exata do client é coberta pelo teste de integração; o contrato da seç�
 
 ### Fallback sem GPU
 
-Rerank em memória sobre o top 50:
+Rerank em memória sobre o pool (search_depth; 200 por padrão):
 
 ```python
 import os

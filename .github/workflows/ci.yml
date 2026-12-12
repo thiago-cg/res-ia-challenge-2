@@ -32,7 +32,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # fetch-depth: 0 porque tests/unit/test_emergency_gate.py le a ref
+      # a41b4db^ do git para provar que o gate reprova o codigo pre-fix; num
+      # clone raso a discriminacao nao executa e a evidencia versionada deixa
+      # de ser reproduzivel.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"

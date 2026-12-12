@@ -1,0 +1,51 @@
+# Blueprint do Render: API + interface (mesma origem) + Postgres com pgvector.
+# Passo a passo: docs/15-deploy-render.md
+#
+# Os nomes são neutros de propósito: o endereço público vira
+# https://calculadora-XXXX.onrender.com e não revela o propósito do app.
+
+databases:
+  - name: calculadora-db
+    plan: free            # expira em 30 dias; depois, recrie ou passe para o plano pago
+    databaseName: app
+    user: app
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: calculadora
+    runtime: python
+    plan: free            # dorme após ~15 min sem uso; o primeiro acesso leva ~50 s
+    region: oregon
+    buildCommand: pip install uv && uv sync --frozen
+    # Migrações + (opcional, CARREGAR_BANCO=1) carga do banco em segundo plano + API.
+    startCommand: bash scripts/iniciar_render.sh
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: calculadora-db
+          property: connectionString
+      # Sem GPU e sem modelos locais: embeddings e LLM pelo OpenRouter, busca no pgvector.
+      - key: RETRIEVAL_PATH
+        value: fallback
+      - key: DENSE_BACKEND
+        value: pgvector
+      - key: EMBEDDING_PROVIDER
+        value: openrouter
+      - key: LLM_PROVIDER
+        value: openrouter
+      # Tem de ser o MESMO modelo/dimensão usado para indexar (scripts/preparar_banco_render.sh).
+      - key: OPENROUTER_EMBEDDING_MODEL
+        value: openai/text-embedding-3-small
+      - key: OPENROUTER_EMBEDDING_DIMENSIONS
+        value: "1024"     # a coluna é vector(1024) (migrations/001_init.sql)
+      - key: OPENROUTER_API_KEY
+        sync: false       # o Render pede o valor na criação; nunca vai para o repositório
+      - key: LOG_LEVEL
+        value: INFO
+      # Carga do banco por dentro do Render: ponha CARREGAR_BANCO=1 no painel (Environment)
+      # quando a sua rede bloquear a porta 5432. Remova depois de "[carga] Banco pronto.".

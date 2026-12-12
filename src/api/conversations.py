@@ -22,6 +22,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.auth import emitir_cookie, limpar_cookie, token_do_cookie
@@ -126,7 +127,7 @@ def criar_router(
                 conn.rollback()
                 if type(exc).__name__ != "UniqueViolation":
                     raise
-                with conn.cursor() as cur:
+                with conn.cursor(row_factory=dict_row) as cur:
                     cur.execute(
                         """
                         SELECT id, status FROM runs
@@ -142,7 +143,7 @@ def criar_router(
                     raise HTTPException(status_code=409, detail="Execução em andamento.") from None
                 return JSONResponse(
                     status_code=409,
-                    content={"run_id": str(ativo[0]), "status": ativo[1]},
+                    content={"run_id": str(ativo["id"]), "status": ativo["status"]},
                 )
 
         return {"run_id": str(run_id), "status": "queued"}
@@ -164,7 +165,7 @@ def criar_router(
             if conversa is None:
                 raise HTTPException(status_code=404, detail="Conversa não encontrada.")
 
-            with conn.cursor() as cur:
+            with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
                     SELECT role, content, turn_id, created_at FROM messages
@@ -174,10 +175,12 @@ def criar_router(
                 )
                 mensagens = [
                     {
-                        "role": linha[0],
-                        "content": linha[1],
-                        "turn_id": linha[2],
-                        "created_at": linha[3].isoformat() if linha[3] else None,
+                        "role": linha["role"],
+                        "content": linha["content"],
+                        "turn_id": linha["turn_id"],
+                        "created_at": linha["created_at"].isoformat()
+                        if linha["created_at"]
+                        else None,
                     }
                     for linha in cur.fetchall()
                 ]
@@ -196,7 +199,7 @@ def criar_router(
             "created_at": conversa["created_at"].isoformat() if conversa["created_at"] else None,
             "expires_at": conversa["expires_at"].isoformat() if conversa["expires_at"] else None,
             "messages": mensagens,
-            "last_result": linha_run[0] if linha_run else None,
+            "last_result": linha_run["result_json"] if linha_run else None,
         }
 
     @router.delete("/conversations/{conversation_id}", status_code=204)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import date
 from typing import Any
 
@@ -21,7 +22,9 @@ from src.api.main import (
 )
 from src.config import Settings
 from src.contracts import Answer, Citation, RetrievedDevice
+from src.eval.records import Trace as RecordTrace
 from src.safety.risk import emergency_answer
+from tests.unit.relogio_falso import RelogioFalso
 
 
 def make_row(
@@ -847,6 +850,15 @@ def test_health_reports_ok_when_both_dependencies_are_up() -> None:
 def test_health_status_never_fakes_ok() -> None:
     assert health_status(database="ok", qdrant="unavailable")["status"] == "degraded"
     assert health_status(database="unavailable", qdrant="ok")["status"] == "degraded"
+
+
+def test_health_ignora_qdrant_quando_nao_e_usado() -> None:
+    from src.api.main import QDRANT_NAO_USADO
+
+    assert health_status(database="ok", qdrant=QDRANT_NAO_USADO)["status"] == "ok"
+    assert health_status(database="unavailable", qdrant=QDRANT_NAO_USADO)["status"] == "degraded"
+    settings = Settings(retrieval_path="fallback", dense_backend="pgvector")
+    assert SettingsHealthProbe(settings)._check_qdrant() == QDRANT_NAO_USADO
     assert health_status(database="ok", qdrant="ok")["status"] == "ok"
 
 
@@ -1088,3 +1100,150 @@ def test_chat_pipeline_failure_returns_safe_500() -> None:
     assert response.status_code == 500
     assert "processar" in response.json()["detail"]
     assert "boom" not in response.text
+
+
+# ---------------------------------------------------------------------------
+# E4.3 -- latencia por etapa no caminho de producao (answer_traced).
+#
+# Relogio falso: cada trecho medido consome duas leituras e a lista da a duracao
+# do trecho de mesma ordem.  Se uma etapa trocar de lugar, o valor cai na chave
+# errada e o teste falha; nao adianta a chave existir.
+# ---------------------------------------------------------------------------
+
+PERGUNTA_LATENCIA = "Pergunta q000: qual o prazo da medida protetiva?"
+DEVICE_LATENCIA = "lmp/art22"
+
+
+class LlmSempre:
+    """LLM fake que entrega sempre o mesmo JSON (o pipeline roda mais de uma vez)."""
+
+    model_name = "fake"
+
+    def complete(self, system: str, user: str, *, timeout: float = 30.0) -> str:
+        return llm_json([DEVICE_LATENCIA])
+
+
+def make_latency_pipeline() -> tuple[LegalRAGPipeline, SpySearcher, SpySearcher]:
+    """Pipeline real com Postgres/encoder/LLM fakes: sem banco e sem rede."""
+
+    repo = FakeRepo([make_row(device_id=DEVICE_LATENCIA, version=1)])
+    dense = SpySearcher(
+        [
+            RetrievedDevice(
+                device_id=DEVICE_LATENCIA,
+                norm_version_id=1,
+                score=1.0,
+                source="dense",
+                texto_literal="Texto literal oficial do dispositivo.",
+                citacao="Lei nº 11.340/2006, art. 22",
+            )
+        ]
+    )
+    pipeline, dense_spy, fts_spy = make_pipeline(
+        repo,
+        dense=dense,
+        fts=SpySearcher(),
+        llm=LlmSempre(),
+        settings=Settings(
+            _env_file=None,
+            query_expansion=False,
+            retrieval_path="fallback",
+            max_devices=10,
+            max_devices_per_article=3,
+            hybrid_lexical_weight=0.2,
+        ),
+    )
+    return pipeline, dense_spy, fts_spy
+
+
+def test_answer_traced_emite_as_seis_chaves_tipadas_de_latencia(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # expand, search, rerank, hydrate, expand_context, generate, verify.
+    relogio = RelogioFalso([0.125, 0.5, 2.0, 0.25, 0.0625, 1.5, 0.0625])
+    monkeypatch.setattr(time, "perf_counter", relogio)
+    pipeline, dense, _ = make_latency_pipeline()
+
+    outcome = pipeline.answer_traced(PERGUNTA_LATENCIA, None)
+
+    assert outcome.result.answer.abstencao is False
+    latency = outcome.trace["latency_ms"]
+    assert list(latency) == ["expand", "embed", "search", "fuse", "generate", "verify"]
+    assert latency["expand"] == 125.0
+    assert latency["search"] == 500.0
+    assert latency["generate"] == 1500.0
+    assert latency["verify"] == 62.5
+    # Nao separaveis hoje: o embed roda dentro do searcher e o RRF dentro de
+    # hybrid_search, medido inteiro como search.  Ficam None, nunca zero.
+    assert latency["embed"] is None
+    assert latency["fuse"] is None
+    assert len(dense.calls) == 1
+    # Duas leituras por etapa e uma etapa por trecho: nada foi re-executado.
+    assert relogio.chamadas == 14
+
+    validated = RecordTrace.model_validate(outcome.trace)
+    assert validated.latency_ms is not None
+    assert validated.latency_ms.expand == 125.0
+    assert validated.latency_ms.search == 500.0
+    assert validated.latency_ms.generate == 1500.0
+    assert validated.latency_ms.verify == 62.5
+
+
+def test_answer_traced_soma_as_tentativas_de_geracao_e_verificacao(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class LlmDuasTentativas(FakeLLM):
+        def complete(self, system: str, user: str, *, timeout: float = 30) -> str:
+            self.calls.append((system, user))
+            if len(self.calls) == 1:
+                return "isto nao e JSON"
+            return llm_json([DEVICE_LATENCIA])
+
+    # expand, search, rerank, hydrate, expand_context, generate, generate, verify.
+    # A primeira tentativa nao chega a verificar: a saida invalida volta como
+    # feedback antes do verificador.
+    relogio = RelogioFalso([0.125, 0.5, 2.0, 0.25, 0.0625, 1.5, 0.5, 0.25])
+    monkeypatch.setattr(time, "perf_counter", relogio)
+    pipeline, _, _ = make_latency_pipeline()
+    pipeline._llm = LlmDuasTentativas()
+
+    outcome = pipeline.answer_traced(PERGUNTA_LATENCIA, None)
+
+    latency = outcome.trace["latency_ms"]
+    # Soma das tentativas, como no trail de agentes: 1500+500 de geracao e uma
+    # unica verificacao de 250 (a primeira tentativa nem chegou la).
+    assert latency["generate"] == 2000.0
+    assert latency["verify"] == 250.0
+    assert relogio.chamadas == 16
+
+
+def test_answer_nao_constroi_trace_nem_muda_o_resultado(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "perf_counter", RelogioFalso([]))
+    pipeline, _, _ = make_latency_pipeline()
+
+    plain = pipeline.answer(PERGUNTA_LATENCIA)
+    traced = pipeline.answer_traced(PERGUNTA_LATENCIA)
+
+    # O resultado avaliado e identico: o cronometro e evidencia, nao insumo.
+    assert plain.retrieved_ids == traced.result.retrieved_ids
+    assert plain.answer.model_dump() == traced.result.answer.model_dump()
+    assert plain.claims_supported == traced.result.claims_supported
+    assert plain.emergencia == traced.result.emergencia
+    # answer continua sem trace e sem coleta de pool (o contrato antigo).
+    assert not hasattr(plain, "trace")
+    assert pipeline.deps_recuperacao().coletar_pools is False
+
+
+def test_answer_traced_nao_inventa_latencia_na_emergencia(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relogio = RelogioFalso([])
+    monkeypatch.setattr(time, "perf_counter", relogio)
+    pipeline, _, _ = make_latency_pipeline()
+
+    outcome = pipeline.answer_traced("Ele esta me batendo agora.", None)
+
+    assert outcome.result.emergencia is True
+    # Nada rodou: nenhum campo medido, nenhum campo inventado.
+    assert outcome.trace == {}
+    assert relogio.chamadas == 0
