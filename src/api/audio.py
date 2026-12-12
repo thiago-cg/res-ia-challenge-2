@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
-from contextlib import AbstractContextManager
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.auth import token_do_cookie
-
 
 PERSONA_VOZ = {
     "amiga": "bruna",
@@ -53,10 +53,7 @@ def criar_router_audio(
                     detail="Sessão inválida ou expirada.",
                 )
 
-            if (
-                autenticada != conversation_id
-                or obter(conn, autenticada) is None
-            ):
+            if autenticada != conversation_id or obter(conn, autenticada) is None:
                 raise HTTPException(
                     status_code=404,
                     detail="Conversa não encontrada.",
@@ -177,11 +174,7 @@ def criar_router_audio(
 
         try:
             presets = catalogo_response.json()["presets"]
-            preset = next(
-                item
-                for item in presets
-                if item["id"] == payload.preset_id
-            )
+            preset = next(item for item in presets if item["id"] == payload.preset_id)
             persona = preset["persona"]
             voice_id = PERSONA_VOZ[persona]
 
