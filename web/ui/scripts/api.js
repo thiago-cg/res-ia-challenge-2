@@ -154,7 +154,7 @@ export function criarCliente(base) {
       conversaId,
       presetId,
       variables = {},
-      tempoLimite = 120000,
+      tempoLimite = 300000,
     }) {
       const resposta = await comTempoLimite(
         `${raiz}/api/v1/conversations/${encodeURIComponent(conversaId)}/audio/generate`,
