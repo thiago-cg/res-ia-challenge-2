@@ -830,3 +830,26 @@ Conversa apagada responde `401`: excluir revoga a credencial.
 `003` cria conversas, mensagens e execuções; `004` adiciona a chave de idempotência; `005` indexa o
 hash da credencial. `schema_migrations` registra o aplicado, então reexecutar é seguro — em banco
 legado, faça o baseline com `--mark-applied` (ver §4).
+
+## Serviço de áudio ZELIA (RunPod)
+
+A interface de áudio permanece integrada à aplicação principal. O Audio Studio é um serviço
+de backend/API, sem interface web própria, chamado pela API da ZELIA.
+
+Configure no ambiente da aplicação:
+
+| Variável | Descrição |
+|---|---|
+| `AUDIO_STUDIO_URL` | URL base do endpoint Serverless Load Balancer do RunPod |
+| `AUDIO_STUDIO_API_KEY` | Chave compartilhada com o serviço Audio Studio (`API_SECRET_KEY`) |
+| `AUDIO_STUDIO_RUNPOD_API_KEY` | Chave de autenticação do gateway RunPod |
+| `AUDIO_STUDIO_TIMEOUT` | Timeout HTTP em segundos (padrão recomendado: `300`) |
+
+O gateway RunPod recebe `Authorization: Bearer` com a chave do endpoint; a aplicação
+também envia `X-Audio-Studio-Key` para autenticação interna no Audio Studio. Não reutilize
+a chave do gateway como `AUDIO_STUDIO_API_KEY`.
+
+No container do Audio Studio, configure `API_SECRET_KEY` com a mesma chave de
+`AUDIO_STUDIO_API_KEY`. O volume persistente do RunPod deve conter o catálogo
+`voices.json` e os arquivos de referência de voz no diretório de dados configurado.
+
