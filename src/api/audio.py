@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.auth import token_do_cookie
 
+
 def _resolver_voice_id(voices: Any, persona: str) -> str:
     """Resolve uma única voz autorizada para a persona do preset."""
     if not isinstance(voices, list):
