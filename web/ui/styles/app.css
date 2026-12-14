@@ -3339,3 +3339,11 @@ body.contexto-aberto {
     transition: none;
   }
 }
+
+
+.panico__estado-vazio {
+  margin: 0;
+  color: var(--cor-texto-suave);
+  font-size: var(--texto-pequeno);
+  line-height: var(--altura-corpo);
+}
