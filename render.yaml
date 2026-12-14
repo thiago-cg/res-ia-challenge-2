@@ -45,6 +45,13 @@ services:
         value: "1024"     # a coluna é vector(1024) (migrations/001_init.sql)
       - key: OPENROUTER_API_KEY
         sync: false       # o Render pede o valor na criação; nunca vai para o repositório
+      # Audio Studio Serverless Load Balancer (não expor estas chaves ao navegador).
+      - key: AUDIO_STUDIO_URL
+        sync: false
+      - key: AUDIO_STUDIO_API_KEY
+        sync: false
+      - key: AUDIO_STUDIO_RUNPOD_API_KEY
+        sync: false
       - key: LOG_LEVEL
         value: INFO
       # Carga do banco por dentro do Render: ponha CARREGAR_BANCO=1 no painel (Environment)
