@@ -1465,13 +1465,13 @@ function iniciar() {
       if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
 
       const presets = Array.isArray(catalogo?.presets) ? catalogo.presets : [];
+      slot.setAttribute("aria-busy", "false");
 
       if (!presets.length) {
+        status.className = "panico__estado-vazio";
         status.textContent = "Nenhuma opção de áudio está disponível no momento.";
         return;
       }
-
-      slot.setAttribute("aria-busy", "false");
 
       const grupo = document.createElement("div");
       const cabecalho = document.createElement("div");
