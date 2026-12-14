@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
-from contextlib import AbstractContextManager
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.auth import token_do_cookie
-
 
 def _resolver_voice_id(voices: Any, persona: str) -> str:
     """Resolve uma única voz autorizada para a persona do preset."""
@@ -78,10 +78,7 @@ def criar_router_audio(
                     detail="Sessão inválida ou expirada.",
                 )
 
-            if (
-                autenticada != conversation_id
-                or obter(conn, autenticada) is None
-            ):
+            if autenticada != conversation_id or obter(conn, autenticada) is None:
                 raise HTTPException(
                     status_code=404,
                     detail="Conversa não encontrada.",
@@ -92,22 +89,17 @@ def criar_router_audio(
         api_key = settings.audio_studio_api_key
         timeout = settings.audio_studio_timeout
 
-        runpod_api_key = getattr(settings, "audio_studio_runpod_api_key", "")
         if not base_url or not api_key:
             raise HTTPException(
                 status_code=503,
                 detail="Serviço de áudio não configurado.",
             )
 
-        headers = (
-            {
-                "Authorization": f"Bearer {runpod_api_key}",
-                "X-Audio-Studio-Key": api_key,
-            }
-            if runpod_api_key
-            else {"Authorization": f"Bearer {api_key}"}
+        return (
+            base_url,
+            {"Authorization": f"Bearer {api_key}"},
+            timeout,
         )
-        return (base_url, headers, timeout)
 
     def requisitar_audio_studio(
         method: str,
@@ -207,11 +199,7 @@ def criar_router_audio(
 
         try:
             presets = catalogo_response.json()["presets"]
-            preset = next(
-                item
-                for item in presets
-                if item["id"] == payload.preset_id
-            )
+            preset = next(item for item in presets if item["id"] == payload.preset_id)
             persona = preset["persona"]
 
         except (ValueError, KeyError, TypeError, StopIteration):
