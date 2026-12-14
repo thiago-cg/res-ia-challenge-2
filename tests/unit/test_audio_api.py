@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 
-from src.api.audio import _resolver_voice_id
+from src.api.audio import _montar_headers_audio_studio, _resolver_voice_id
 
 
 def test_resolve_voice_by_preset_persona() -> None:
@@ -45,3 +47,27 @@ def test_resolve_voice_rejects_invalid_catalog_shape() -> None:
         _resolver_voice_id({"voices": []}, "amiga")
 
     assert exc.value.status_code == 502
+
+
+def test_audio_studio_uses_separate_runpod_and_internal_api_credentials() -> None:
+    settings = SimpleNamespace(
+        audio_studio_api_key="internal-secret",
+        audio_studio_runpod_api_key="runpod-gateway-secret",
+    )
+
+    assert _montar_headers_audio_studio(settings) == {
+        "Authorization": "Bearer runpod-gateway-secret",
+        "X-Audio-Studio-Key": "internal-secret",
+    }
+
+
+def test_audio_studio_rejects_missing_gateway_credential() -> None:
+    settings = SimpleNamespace(
+        audio_studio_api_key="internal-secret",
+        audio_studio_runpod_api_key="",
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        _montar_headers_audio_studio(settings)
+
+    assert exc.value.status_code == 503
