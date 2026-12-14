@@ -67,17 +67,22 @@ def criar_router_audio(
         api_key = settings.audio_studio_api_key
         timeout = settings.audio_studio_timeout
 
+        runpod_api_key = getattr(settings, "audio_studio_runpod_api_key", "")
         if not base_url or not api_key:
             raise HTTPException(
                 status_code=503,
                 detail="Serviço de áudio não configurado.",
             )
 
-        return (
-            base_url,
-            {"Authorization": f"Bearer {api_key}"},
-            timeout,
+        headers = (
+            {
+                "Authorization": f"Bearer {runpod_api_key}",
+                "X-Audio-Studio-Key": api_key,
+            }
+            if runpod_api_key
+            else {"Authorization": f"Bearer {api_key}"}
         )
+        return (base_url, headers, timeout)
 
     def requisitar_audio_studio(
         method: str,
