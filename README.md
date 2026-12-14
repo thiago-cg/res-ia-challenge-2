@@ -851,5 +851,12 @@ a chave do gateway como `AUDIO_STUDIO_API_KEY`.
 
 No container do Audio Studio, configure `API_SECRET_KEY` com a mesma chave de
 `AUDIO_STUDIO_API_KEY`. O volume persistente do RunPod deve conter o catálogo
+
+
+No catálogo do Audio Studio, cada persona usada pelos presets (`amiga`, `parceiro(a)`,
+`familiar` e `responsável`) deve corresponder a exatamente uma voz autorizada
+(`authorized_for_voice_cloning=true`). A aplicação resolve o `voice_id` dinamicamente
+pela persona; não há dependência de IDs fixos. Vozes ausentes ou ambíguas são recusadas
+sem iniciar a inferência.
 `voices.json` e os arquivos de referência de voz no diretório de dados configurado.
 
