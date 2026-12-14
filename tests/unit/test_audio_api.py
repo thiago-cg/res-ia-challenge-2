@@ -49,7 +49,6 @@ def test_resolve_voice_rejects_invalid_catalog_shape() -> None:
     assert exc.value.status_code == 502
 
 
-
 def test_audio_studio_uses_separate_runpod_and_internal_api_credentials() -> None:
     settings = SimpleNamespace(
         audio_studio_api_key="internal-secret",
