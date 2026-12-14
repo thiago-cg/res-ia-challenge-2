@@ -13,12 +13,37 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.api.auth import token_do_cookie
 
 
-PERSONA_VOZ = {
-    "amiga": "bruna",
-    "parceiro(a)": "renan",
-    "familiar": "jeff",
-    "responsável": "alexandre",
-}
+def _resolver_voice_id(voices: Any, persona: str) -> str:
+    """Resolve uma única voz autorizada para a persona do preset."""
+    if not isinstance(voices, list):
+        raise HTTPException(
+            status_code=502,
+            detail="O catálogo de vozes retornou um formato inválido.",
+        )
+
+    persona_normalizada = persona.strip().casefold()
+    correspondencias = [
+        voice
+        for voice in voices
+        if isinstance(voice, dict)
+        and isinstance(voice.get("persona"), str)
+        and voice["persona"].strip().casefold() == persona_normalizada
+    ]
+
+    if len(correspondencias) != 1:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Não há exatamente uma voz autorizada configurada para a persona '{persona}'.",
+        )
+
+    voice_id = correspondencias[0].get("voice_id")
+    if not isinstance(voice_id, str) or not voice_id.strip():
+        raise HTTPException(
+            status_code=502,
+            detail="O catálogo de vozes contém um identificador inválido.",
+        )
+
+    return voice_id
 
 
 class GeneratePresetRequest(BaseModel):
@@ -188,12 +213,23 @@ def criar_router_audio(
                 if item["id"] == payload.preset_id
             )
             persona = preset["persona"]
-            voice_id = PERSONA_VOZ[persona]
 
         except (ValueError, KeyError, TypeError, StopIteration):
             raise HTTPException(
                 status_code=502,
                 detail="Não foi possível identificar a voz do preset.",
+            ) from None
+
+        voices_response = requisitar_audio_studio("GET", "/api/voices")
+        try:
+            voice_id = _resolver_voice_id(
+                voices_response.json()["voices"],
+                persona,
+            )
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(
+                status_code=502,
+                detail="Não foi possível identificar uma voz autorizada para o preset.",
             ) from None
 
         resposta = requisitar_audio_studio(
