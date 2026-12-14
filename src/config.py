@@ -195,6 +195,7 @@ class Settings(BaseSettings):
 
     audio_studio_url: str = ""
     audio_studio_api_key: str = ""
+    audio_studio_runpod_api_key: str = ""
     audio_studio_timeout: float = Field(default=300.0, gt=0)
 
     #: Agente de Visão (Semana 5). "auto" usa o OpenRouter quando LLM_PROVIDER=openrouter e o
