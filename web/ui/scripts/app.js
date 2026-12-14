@@ -1380,10 +1380,12 @@ function iniciar() {
   let presetAudioSelecionado = null;
   let campoPontoReferencia = null;
 
-  function avisarAudioPanico(mensagem) {
+  function avisarAudioPanico(mensagem, tipo = "aviso") {
     if (!avisoAudioPanico) return;
     avisoAudioPanico.textContent = mensagem;
     avisoAudioPanico.hidden = !mensagem;
+    if (mensagem) avisoAudioPanico.dataset.estado = tipo;
+    else delete avisoAudioPanico.dataset.estado;
   }
 
   function liberarAudioPanico() {
@@ -1416,13 +1418,18 @@ function iniciar() {
     const campo = document.createElement("input");
     const nota = document.createElement("small");
 
-    rotulo.textContent = "Ponto de referência confirmado";
+    grupo.className = "panico__referencia";
+    rotulo.className = "panico__campo-rotulo";
+    rotulo.htmlFor = "panico-ponto-referencia";
+    campo.id = "panico-ponto-referencia";
+    campo.className = "campo panico__campo-referencia";
     campo.type = "text";
     campo.maxLength = 100;
     campo.required = true;
     campo.autocomplete = "off";
-    campo.placeholder = "Informe um ponto de referência";
-    nota.textContent = "Digite o ponto de referência que deseja incluir no áudio.";
+    campo.placeholder = "Ex.: próximo à entrada da UnB";
+    nota.className = "panico__ajuda";
+    nota.textContent = "Use um ponto que você já confirmou e deseja mencionar na mensagem.";
 
     grupo.append(rotulo, campo, nota);
     area.append(grupo);
@@ -1440,7 +1447,10 @@ function iniciar() {
     avisarAudioPanico("");
 
     const status = document.createElement("p");
+    status.className = "panico__status";
+    status.setAttribute("role", "status");
     status.textContent = "Carregando opções de áudio...";
+    slot.setAttribute("aria-busy", "true");
     slot.replaceChildren(status);
     slot.hidden = false;
 
@@ -1461,54 +1471,104 @@ function iniciar() {
         return;
       }
 
+      slot.setAttribute("aria-busy", "false");
+
       const grupo = document.createElement("div");
-      const rotulo = document.createElement("label");
-      const seletor = document.createElement("select");
+      const cabecalho = document.createElement("div");
+      const titulo = document.createElement("p");
+      const descricao = document.createElement("p");
+      const listaGrupos = document.createElement("div");
       const referencia = document.createElement("div");
-      const instrucao = document.createElement("small");
+      const instrucao = document.createElement("p");
+      const opcoesRenderizadas = [];
+      const gruposRenderizados = [];
 
-      rotulo.textContent = "Escolha o contexto do áudio";
-      seletor.required = true;
+      grupo.className = "panico__selecao";
+      cabecalho.className = "panico__selecao-cabecalho";
+      titulo.className = "panico__selecao-titulo";
+      descricao.className = "panico__selecao-descricao";
+      listaGrupos.className = "panico__grupos";
+      referencia.className = "panico__referencia-area";
+      instrucao.className = "panico__instrucao";
 
-      const inicial = document.createElement("option");
-      inicial.value = "";
-      inicial.textContent = "Selecione uma opção";
-      inicial.disabled = true;
-      inicial.selected = true;
-      seletor.append(inicial);
+      titulo.textContent = "Escolha a situação";
+      descricao.textContent = "Selecione uma opção que combine com o momento. A mensagem só será preparada quando você tocar em reproduzir.";
+      instrucao.textContent = "O áudio só será gerado quando você pressionar “Reproduzir áudio de apoio”.";
 
+      const presetsPorContexto = new Map();
       for (const preset of presets) {
         if (!preset?.id) continue;
-
-        const opcao = document.createElement("option");
-        opcao.value = preset.id;
-        opcao.textContent = [
-          preset.context_label,
-          preset.situation,
-          preset.persona
-        ].filter(Boolean).join(" — ");
-
-        seletor.append(opcao);
+        const contexto = preset.context_label || "Outras situações";
+        if (!presetsPorContexto.has(contexto)) presetsPorContexto.set(contexto, []);
+        presetsPorContexto.get(contexto).push(preset);
       }
 
-      seletor.addEventListener("change", () => {
-        presetAudioSelecionado = presets.find(
-          (item) => item.id === seletor.value
-        ) || null;
+      let indiceGrupo = 0;
+      for (const [contexto, itens] of presetsPorContexto) {
+        const detalhe = document.createElement("details");
+        const resumo = document.createElement("summary");
+        const nomeContexto = document.createElement("span");
+        const quantidade = document.createElement("span");
+        const lista = document.createElement("div");
 
-        referencia.replaceChildren();
-        mostrarCampoReferenciaPanico(presetAudioSelecionado, referencia);
-        avisarAudioPanico("");
-      });
+        detalhe.className = "panico__grupo";
+        detalhe.open = indiceGrupo === 0;
+        resumo.className = "panico__grupo-resumo";
+        nomeContexto.className = "panico__grupo-nome";
+        quantidade.className = "panico__grupo-quantidade";
+        lista.className = "panico__grupo-opcoes";
+        lista.setAttribute("role", "group");
+        lista.setAttribute("aria-label", contexto);
 
-      instrucao.textContent = "O áudio será gerado somente quando você pressionar o botão de reprodução.";
+        nomeContexto.textContent = contexto;
+        quantidade.textContent = String(itens.length);
+        resumo.append(nomeContexto, quantidade);
 
-      grupo.append(rotulo, seletor, referencia, instrucao);
+        for (const preset of itens) {
+          const opcao = document.createElement("button");
+          const situacao = document.createElement("span");
+          const persona = document.createElement("span");
+
+          opcao.type = "button";
+          opcao.className = "panico__opcao";
+          opcao.setAttribute("aria-pressed", "false");
+          situacao.className = "panico__opcao-situacao";
+          persona.className = "panico__opcao-persona";
+          situacao.textContent = preset.situation || "Mensagem contextual";
+          persona.textContent = preset.persona || "Voz de apoio";
+          opcao.append(situacao, persona);
+
+          opcao.addEventListener("click", () => {
+            presetAudioSelecionado = preset;
+            for (const item of opcoesRenderizadas) {
+              item.setAttribute("aria-pressed", String(item === opcao));
+            }
+            for (const item of gruposRenderizados) {
+              item.open = item === detalhe;
+            }
+            referencia.replaceChildren();
+            mostrarCampoReferenciaPanico(presetAudioSelecionado, referencia);
+            avisarAudioPanico("");
+          });
+
+          opcoesRenderizadas.push(opcao);
+          lista.append(opcao);
+        }
+
+        detalhe.append(resumo, lista);
+        listaGrupos.append(detalhe);
+        gruposRenderizados.push(detalhe);
+        indiceGrupo += 1;
+      }
+
+      cabecalho.append(titulo, descricao);
+      grupo.append(cabecalho, listaGrupos, referencia, instrucao);
       slot.replaceChildren(grupo);
       slot.hidden = false;
 
     } catch (erro) {
       if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
+      slot.setAttribute("aria-busy", "false");
       status.textContent = "Não foi possível carregar as opções de áudio. Tente novamente.";
       console.error("Falha ao carregar catálogo de áudio:", erro);
     }
@@ -1551,7 +1611,7 @@ function iniciar() {
     liberarAudioPanico();
     const versao = versaoRequisicaoAudio;
     finalizarAudioPanico = detalhe.aoTerminar || null;
-    avisarAudioPanico("Gerando áudio...");
+    avisarAudioPanico("Gerando áudio...", "carregando");
 
     (async () => {
       try {
@@ -1576,7 +1636,7 @@ function iniciar() {
         player.addEventListener("error", () => {
           if (audioPanicoAtual !== player) return;
           liberarAudioPanico();
-          avisarAudioPanico("Não foi possível reproduzir o áudio.");
+          avisarAudioPanico("Não foi possível reproduzir o áudio.", "erro");
         }, { once: true });
 
         await player.play();
@@ -1589,7 +1649,7 @@ function iniciar() {
         if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
 
         liberarAudioPanico();
-        avisarAudioPanico("Não foi possível gerar ou reproduzir o áudio. Tente novamente.");
+        avisarAudioPanico("Não foi possível gerar ou reproduzir o áudio. Tente novamente.", "erro");
         console.error("Falha na geração do áudio de apoio:", erro);
       }
     })();
