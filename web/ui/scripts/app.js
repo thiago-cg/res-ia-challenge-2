@@ -1027,6 +1027,37 @@ async function ativarFluxoDuravel(saude) {
   }
 }
 
+/**
+ * O áudio precisa de uma conversa autenticada, mas não depende do fluxo durável
+ * de mensagens. Cria a identidade sob demanda sem alterar o modo do chat.
+ */
+async function garantirConversaAudio() {
+  if (estado.conversaId) return estado.conversaId;
+
+  if (!estado.api) {
+    throw new ErroApi("A API ainda não está inicializada.", { tipo: "rede" });
+  }
+
+  if (!duravel) duravel = criarClienteDuravel(estado.api.base || "", {});
+
+  const atual = await duravel.conversaAtual();
+  if (atual?.id) {
+    estado.conversaId = atual.id;
+  } else {
+    const criada = await duravel.criarConversa();
+    estado.conversaId = criada?.conversation_id || "";
+  }
+
+  if (!estado.conversaId) {
+    throw new ErroApi("Não foi possível criar a sessão de áudio.", {
+      status: 502,
+      tipo: "http",
+    });
+  }
+
+  return estado.conversaId;
+}
+
 /* --- eventos ------------------------------------------------------------- */
 
 function abrirDialogo(dialogo) {
@@ -1413,15 +1444,13 @@ function iniciar() {
     slot.replaceChildren(status);
     slot.hidden = false;
 
-    if (!estado.conversaId) {
-      status.textContent = "Não foi possível identificar a conversa. Aguarde a conexão e tente novamente.";
-      return;
-    }
-
     const versao = versaoRequisicaoAudio;
 
     try {
-      const catalogo = await estado.api.listarPresetsAudio(estado.conversaId);
+      const conversaAudioId = await garantirConversaAudio();
+      if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
+
+      const catalogo = await estado.api.listarPresetsAudio(conversaAudioId);
 
       if (!painelAudioAtivo || versao !== versaoRequisicaoAudio) return;
 
